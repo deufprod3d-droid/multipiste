@@ -4,7 +4,7 @@ import { MODELS, IRS, IR_SETS, IR_CREDIT, CABS, cabKey } from './fx/amps.js';
 import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
 import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject, listSongs, deleteSong, freshProject, projectToFile, projectFromFile } from './project.js';
 import Knob, { ten, pct, CAP } from './Knob.jsx';
-import FxBoard from './FxBoard.jsx';
+import FxBoard, { FxColumn } from './FxBoard.jsx';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
 const ROW = 76;     // hauteur d'une piste (64 quand la console est en bas)
@@ -823,7 +823,7 @@ export default function App() {
       {msg && <div className="msg" role="status">{msg} <button type="button" onClick={() => setMsg('')} aria-label="Fermer">✕</button></div>}
 
       <div className="body">
-        <Inspector t={selT} p={p} upd={upd} setT={(o) => setTrack(sel, o)} />
+        <FxColumn t={selT} p={p} upd={upd} setT={(o) => setTrack(sel, o)} />
         {view === 'arrange' ? (
           <section className={'arrange' + (dock ? ' with-dock' : '')}>
             <div className="arr-scroll">
