@@ -595,3 +595,4 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border-radius: 
   color: #0b0c0e; border-color: var(--tc); text-shadow: 0 1px 0 #ffffff55; box-shadow: 0 0 12px color-mix(in srgb, var(--tc) 55%, transparent); font-weight: 700; }
 #audio-setup.in-ok .dot { background: #0b3d12; box-shadow: none; }
 #audio-setup.in-off { --tc: #ff7a66; }
+.logo-img { width: 30px; height: 30px; border-radius: 7px; display: block; box-shadow: 0 0 10px #3fa2ff33; }

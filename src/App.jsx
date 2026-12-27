@@ -793,7 +793,7 @@ export default function App() {
       {/* barre de transport */}
       <header className="tbar">
         <div className="brand-col">
-          <div className="brand"><span className="logo" aria-hidden="true" />Multipiste</div>
+          <div className="brand"><img className="logo-img" src="logo.png" alt="" aria-hidden="true" />Multipiste</div>
           <button type="button" id="v-help" aria-pressed={view === 'help'} onClick={() => setView(view === 'help' ? 'arrange' : 'help')} title="Mode d’emploi (F1)">📖 Mode d’emploi</button>
         </div>
         <input className="song-name" type="text" value={p.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Nom du morceau" />

@@ -8,7 +8,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: null, // enregistré à la main dans main.jsx, avec repli silencieux
-      includeAssets: ['icon.svg', 'apple-touch-icon.png', 'favicon-32.png'],
+      includeAssets: ['apple-touch-icon.png', 'favicon-32.png', 'logo.png'],
       manifest: {
         name: 'Multipiste',
         short_name: 'Multipiste',
