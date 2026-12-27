@@ -1,0 +1,554 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as E from './engine.js';
+import { MODELS, IRS, IR_SETS, IR_CREDIT, CABS, cabKey } from './fx/amps.js';
+import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
+import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject } from './project.js';
+import Knob, { ten, pct } from './Knob.jsx';
+
+const HEAD = 236;   // largeur des en-têtes de pistes
+const ROW = 76;     // hauteur d'une piste
+const BARS = 64;    // longueur de la règle (mesures)
+const db = (v) => (v <= 0.0001 ? '−∞' : (20 * Math.log10(v)).toFixed(1));
+const clone = (x) => structuredClone({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: [] })) });
+
+// ---------- Forme d'onde ----------
+const peaksCache = new WeakMap();
+function peaksOf(buf, perSec = 200) {
+  let p = peaksCache.get(buf);
+  if (p && p.perSec === perSec) return p;
+  const d = buf.getChannelData(0);
+  const n = Math.max(1, Math.ceil(buf.duration * perSec));
+  const step = d.length / n;
+  const v = new Float32Array(n);
+  let mx = 1e-6;
+  for (let i = 0; i < n; i++) {
+    let m = 0;
+    const a = Math.floor(i * step); const b = Math.min(d.length, Math.floor((i + 1) * step));
+    for (let k = a; k < b; k++) { const x = Math.abs(d[k]); if (x > m) m = x; }
+    v[i] = m; if (m > mx) mx = m;
+  }
+  p = { perSec, v, mx };
+  peaksCache.set(buf, p);
+  return p;
+}
+function Wave({ buf, w, h, color }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = Math.max(1, Math.round(w * dpr)); cv.height = Math.round(h * dpr);
+    const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+    const p = peaksOf(buf);
+    g.fillStyle = color;
+    const mid = h / 2; const k = (h / 2 - 2) / Math.max(p.mx, 0.05);
+    for (let x = 0; x < w; x++) {
+      const i = Math.floor((x / w) * p.v.length);
+      const a = Math.max(0.5, p.v[i] * k);
+      g.fillRect(x, mid - a, 1, a * 2);
+    }
+  }, [buf, w, h, color]);
+  return <canvas ref={ref} style={{ width: w, height: h }} />;
+}
+
+// ---------- Réglages audio ----------
+function AudioSetup({ p, upd, onClose, lv }) {
+  const [dev, setDev] = useState({ ins: [], outs: [] });
+  const [inId, setInId] = useState(localStorage.getItem('mp-in') ?? '');
+  const [outId, setOutId] = useState(localStorage.getItem('mp-out') ?? 'default');
+  const [chan, setChan] = useState(localStorage.getItem('mp-chan') ?? 'both');
+  const [gain, setGain] = useState(+(localStorage.getItem('mp-gain') ?? 0));
+  const [info, setInfo] = useState(E.inputOn() ? { ok: true } : null);
+  const [err, setErr] = useState('');
+  const refresh = () => E.listDevices().then(setDev).catch(() => {});
+  useEffect(() => { refresh(); }, []);
+  useEffect(() => { E.setInput({ channel: chan, gainDb: gain }); localStorage.setItem('mp-chan', chan); localStorage.setItem('mp-gain', gain); }, [chan, gain, info]);
+  useEffect(() => { localStorage.setItem('mp-out', outId); E.setOutput(outId).catch(() => setErr('Cette sortie n’est pas disponible.')); }, [outId]);
+  async function connect(id = inId) {
+    setErr('');
+    try {
+      const r = await E.connectInput(id);
+      setInfo({ ok: true, ...r });
+      if (r.deviceId) { setInId(r.deviceId); localStorage.setItem('mp-in', r.deviceId); }
+      refresh();
+    } catch (e) {
+      setErr(e.name === 'NotAllowedError' ? 'Accès refusé : clique sur le cadenas à gauche de l’adresse et autorise le micro (le navigateur appelle ainsi toutes les entrées audio).' : 'Impossible d’ouvrir l’entrée (' + (e.message || e.name) + ').');
+    }
+  }
+  function test() {
+    const c = E.ctx(); const t = c.currentTime + 0.05;
+    [196, 247, 294, 392].forEach((f, i) => {
+      const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = f;
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, t + i * 0.06); g.gain.exponentialRampToValueAtTime(0.25, t + i * 0.06 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.06 + 1.2);
+      o.connect(g).connect(c.destination); o.start(t + i * 0.06); o.stop(t + i * 0.06 + 1.3);
+    });
+  }
+  return (
+    <div className="modal" role="dialog" aria-label="Réglages audio" onKeyDown={(e) => e.stopPropagation()}>
+      <div className="modal-box">
+        <div className="row between"><h2>Réglages audio</h2><button type="button" onClick={onClose} aria-label="Fermer">✕</button></div>
+        <h3>Entrée : guitare</h3>
+        {!info && <p className="muted">Branche la carte son en USB et la guitare dans son entrée instrument (INST / Hi-Z), puis clique.</p>}
+        <div className="row">
+          <select id="in-dev" value={inId} onChange={(e) => { setInId(e.target.value); connect(e.target.value); }}>
+            {!dev.ins.length && <option value="">Entrée par défaut</option>}
+            {dev.ins.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || 'Entrée ' + (i + 1)}</option>)}
+          </select>
+          <button type="button" id="connect" className="primary" onClick={() => connect()}>{info ? 'Rebrancher' : 'Brancher ma guitare'}</button>
+        </div>
+        <div className="seg">
+          {[['L', 'Entrée 1'], ['R', 'Entrée 2'], ['both', 'Les deux']].map(([k, n]) => <button type="button" key={k} aria-pressed={chan === k} onClick={() => setChan(k)}>{n}</button>)}
+        </div>
+        <label className="field">Niveau d’entrée : {gain > 0 ? '+' : ''}{gain} dB
+          <input type="range" min="-12" max="24" step="1" value={gain} onChange={(e) => setGain(+e.target.value)} />
+        </label>
+        <div className="meter-h"><span style={{ width: Math.min(100, Math.max(0, (20 * Math.log10((lv?.input ?? 0) + 1e-6) + 48) / 48 * 100)) + '%' }} className={(lv?.input ?? 0) > 0.95 ? 'clip' : ''} /></div>
+        <p className="muted small">Gratte fort : la barre doit monter haut sans devenir rouge.</p>
+        <h3>Sortie : casque ou enceintes</h3>
+        <div className="row">
+          {E.canPickOutput() && (
+            <select id="out-dev" value={dev.outs.some((d) => d.deviceId === outId) ? outId : 'default'} onChange={(e) => setOutId(e.target.value)}>
+              {dev.outs.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.deviceId === 'default' ? 'Sortie par défaut de l’ordinateur' : d.label || 'Sortie ' + (i + 1)}</option>)}
+            </select>
+          )}
+          <button type="button" onClick={test}>🔊 Tester le son</button>
+        </div>
+        <label className="toggle"><input type="checkbox" checked={p.monitor} onChange={(e) => upd({ monitor: e.target.checked })} /> M’entendre jouer (dans la piste armée, avec ses effets)</label>
+        {!p.monitor && <p className="warn small">Écoute coupée : tu n’entendras pas ta guitare pendant l’enregistrement.</p>}
+        {err && <p className="warn">{err}</p>}
+        <p className="muted small">Choisis ta carte son en entrée ET en sortie, et branche le casque dessus. Délai total ≈ {E.latencyMs()} ms (compensé automatiquement à l’enregistrement).</p>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Inspecteur : effets de la piste ----------
+function Slot({ id, name, on, toggle, children }) {
+  return (
+    <div className={'slot' + (on ? ' on' : '')}>
+      <button type="button" className="slot-head" id={'fx-' + id} aria-pressed={on} onClick={toggle}>
+        <i className="slot-led" /> {name}
+      </button>
+      {on && <div className="slot-body">{children}</div>}
+    </div>
+  );
+}
+
+function Inspector({ t, setT, p, upd }) {
+  if (!t) return <aside className="inspector"><p className="muted">Choisis une piste.</p></aside>;
+  const f = t.fx;
+  const fx = (k, sub) => (v) => setT({ fx: { ...f, [k]: sub ? { ...f[k], [sub]: v } : v } });
+  const amp = (k) => fx('amp', k);
+  const m = MODELS[f.amp.model];
+  return (
+    <aside className="inspector" aria-label="Effets de la piste">
+      <div className="insp-title" style={{ '--c': t.color }}><i /> <b>{t.name}</b></div>
+      <h4>Inserts</h4>
+      <Slot id="comp" name="Compresseur" on={f.comp.on} toggle={() => fx('comp', 'on')(!f.comp.on)}>
+        <Knob id="k-comp" label="Seuil" value={-f.comp.th} min={10} max={50} step={1} def={28} fmt={(v) => '−' + v + ' dB'} onChange={(v) => fx('comp', 'th')(-v)} />
+      </Slot>
+      <Slot id="drive" name="Overdrive" on={f.drive.on} toggle={() => fx('drive', 'on')(!f.drive.on)}>
+        <Knob label="Drive" value={f.drive.gain} def={0.3} onChange={fx('drive', 'gain')} />
+        <Knob label="Tone" value={f.drive.tone} def={0.6} onChange={fx('drive', 'tone')} />
+      </Slot>
+      <div className={'slot' + (f.amp.model !== 'none' ? ' on' : '')}>
+        <div className="slot-head static"><i className="slot-led" /> Ampli
+          <select id="amp-model" value={f.amp.model} onChange={(e) => amp('model')(e.target.value)} aria-label="Modèle d’ampli">
+            <option value="none">Aucun (son direct)</option>
+            {Object.entries(MODELS).map(([id, mo]) => <option key={id} value={id}>{mo.name}</option>)}
+          </select>
+        </div>
+        {f.amp.model !== 'none' && (
+          <div className="slot-body">
+            <p className="muted small insp-note">{m.look === 'acoustic' ? 'Préampli d’électro-acoustique' : 'Inspiré du ' + m.insp}</p>
+            {m.look !== 'acoustic' && <Knob id="k-gain" label="Gain" value={f.amp.gain} def={0.3} onChange={amp('gain')} />}
+            <Knob label="Graves" value={f.amp.bass} def={0.5} onChange={amp('bass')} />
+            <Knob label="Médiums" value={f.amp.mid} def={0.5} onChange={amp('mid')} />
+            <Knob label="Aigus" value={f.amp.treble} def={0.6} onChange={amp('treble')} />
+            {m.look !== 'acoustic' && <Knob label="Présence" value={f.amp.presence} def={0.5} onChange={amp('presence')} />}
+            {m.ir && (
+              <label className="field small full">Baffle
+                <select value={IRS[cabKey(f.amp.cab)] ? cabKey(f.amp.cab) : f.amp.cab} onChange={(e) => amp('cab')(e.target.value)}>
+                  <option value="auto">D’origine : {IRS[m.ir].name}</option>
+                  {IR_SETS.map((s) => <optgroup key={s} label={s}>{Object.values(IRS).filter((x) => x.set === s).map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}</optgroup>)}
+                  <optgroup label="Autres">{m.cab && <option value="sim">Simulation ({CABS[m.cab].name})</option>}<option value="off">Sans baffle</option></optgroup>
+                </select>
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+      <Slot id="phaser" name="Phaser" on={f.phaser.on} toggle={() => fx('phaser', 'on')(!f.phaser.on)}>
+        <Knob label="Vitesse" value={f.phaser.rate} def={0.3} onChange={fx('phaser', 'rate')} />
+        <Knob label="Dosage" value={f.phaser.mix} def={0.6} onChange={fx('phaser', 'mix')} />
+      </Slot>
+      <Slot id="chorus" name="Chorus" on={f.chorus.on} toggle={() => fx('chorus', 'on')(!f.chorus.on)}>
+        <Knob label="Vitesse" value={f.chorus.rate} def={0.3} onChange={fx('chorus', 'rate')} />
+        <Knob label="Dosage" value={f.chorus.mix} def={0.5} onChange={fx('chorus', 'mix')} />
+      </Slot>
+      <Slot id="delay" name="Delay" on={f.delay.on} toggle={() => fx('delay', 'on')(!f.delay.on)}>
+        <Knob label="Temps" value={f.delay.time} min={0.05} max={1.5} def={0.375} fmt={(v) => Math.round(v * 1000) + ' ms'} onChange={fx('delay', 'time')} />
+        <Knob label="Répét." value={f.delay.fb} max={0.85} def={0.3} onChange={fx('delay', 'fb')} />
+        <Knob label="Dosage" value={f.delay.mix} def={0.25} onChange={fx('delay', 'mix')} />
+        <div className="sync">
+          {[['1/4', 1], ['1/8', 0.5], ['1/8 .', 0.75], ['1/16', 0.25]].map(([n, b]) => (
+            <button type="button" key={n} onClick={() => fx('delay', 'time')(Math.min(1.5, (60 / p.bpm) * b))}>{n}</button>
+          ))}
+        </div>
+      </Slot>
+      <h4>Envoi</h4>
+      <div className="slot on"><div className="slot-body">
+        <Knob id="k-rev" label="Réverb" value={f.reverb} def={0.15} fmt={pct} onChange={fx('reverb')} />
+        <Knob label="Pan" value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G ' : 'D ') + Math.round(Math.abs(v) * 100))} onChange={(v) => setT({ pan: v })} />
+        <Knob label="Volume" value={t.vol} max={1.2} def={0.8} fmt={(v) => db(v) + ' dB'} onChange={(v) => setT({ vol: v })} />
+      </div></div>
+      <label className="field small full">Réverb générale (pour toutes les pistes)
+        <select id="rev-type" value={p.reverb} onChange={(e) => upd({ reverb: e.target.value })}>
+          {REV_GROUPS.map((g) => <optgroup key={g} label={g}>{REVERBS.filter((r) => r.group === g).map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</optgroup>)}
+        </select>
+      </label>
+    </aside>
+  );
+}
+
+// ---------- Mastering ----------
+function Mastering({ p, upd, lv }) {
+  const m = p.mastering;
+  const set = (k) => (v) => upd({ mastering: { ...m, [k]: v, preset: 'perso', on: true } });
+  const sgn = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
+  return (
+    <div className={'mastering' + (m.on ? ' on' : '')}>
+      <div className="row between">
+        <b>Mastering</b>
+        <button type="button" id="mst-on" className={m.on ? 'on' : ''} aria-pressed={m.on} onClick={() => upd({ mastering: { ...m, on: !m.on } })}>{m.on ? 'Activé' : 'Coupé'}</button>
+      </div>
+      <div className="seg mst-presets" role="group" aria-label="Réglages tout prêts">
+        {[['off', 'Aucun'], ['doux', 'Doux'], ['rock', 'Rock'], ['fort', 'Fort']].map(([k, n]) => (
+          <button type="button" key={k} id={'mst-' + k} aria-pressed={m.preset === k} onClick={() => upd({ mastering: { ...E.MASTER_PRESETS[k], preset: k } })}>{n}</button>
+        ))}
+      </div>
+      <p className="mst-h">Égaliseur</p>
+      <div className="mst-row">
+        <Knob label="Graves" size={40} value={m.low} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('low')} />
+        <Knob label="Médiums" size={40} value={m.mid} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('mid')} />
+        <Knob label="Aigus" size={40} value={m.high} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('high')} />
+      </div>
+      <p className="mst-h">Dynamique</p>
+      <div className="mst-row">
+        <Knob id="mst-comp" label="Compression" size={40} value={m.comp} def={0.3} fmt={pct} onChange={set('comp')} />
+        <Knob id="mst-gain" label="Gain" size={40} value={m.gain} min={0} max={12} step={0.5} def={3} fmt={sgn} onChange={set('gain')} />
+        <Knob label="Plafond" size={40} value={m.ceiling} min={-6} max={-0.1} step={0.1} def={-1} fmt={(v) => v.toFixed(1) + ' dB'} onChange={set('ceiling')} />
+      </div>
+      <div className="mst-meters">
+        <span>Puissance <b id="mst-loud">{lv && lv.loud > -59 ? Math.round(lv.loud) + ' dB' : '—'}</b></span>
+        <span>Compression <b>{lv?.gr ? lv.gr.toFixed(1) : '0'} dB</b></span>
+      </div>
+      <p className="muted small">Repère : un morceau fini sonne fort autour de −12 à −9 dB ici. L’export applique le mastering.</p>
+    </div>
+  );
+}
+
+// ---------- Console de mixage ----------
+function Fader({ id, value, onChange, label }) {
+  return (
+    <input type="range" id={id} className="vfader" min="0" max="1.2" step="0.01" value={value} aria-label={label} aria-orientation="vertical"
+      onChange={(e) => onChange(+e.target.value)} onDoubleClick={() => onChange(0.8)} />
+  );
+}
+function Meter({ v }) {
+  const h = Math.min(100, Math.max(0, (20 * Math.log10(v + 1e-6) + 48) / 48 * 100));
+  return <div className="vmeter"><span style={{ height: h + '%' }} className={v > 0.95 ? 'clip' : ''} /></div>;
+}
+function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
+  const ins = [['comp', 'Comp'], ['drive', 'Drive'], ['amp', 'Ampli'], ['phaser', 'Phaser'], ['chorus', 'Chorus'], ['delay', 'Delay']];
+  return (
+    <div className="mixer">
+      {p.tracks.map((t, i) => (
+        <div key={t.id} className={'strip' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color }} onClick={() => setSel(t.id)}>
+          <div className="strip-ins">
+            {ins.map(([k, n]) => {
+              const on = k === 'amp' ? t.fx.amp.model !== 'none' : t.fx[k].on;
+              return <span key={k} className={on ? 'on' : ''}>{k === 'amp' && on ? MODELS[t.fx.amp.model].name : n}</span>;
+            })}
+          </div>
+          <Knob label="Rév." size={36} value={t.fx.reverb} def={0.15} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, reverb: v } })} />
+          <Knob label="Pan" size={36} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G' : 'D') + Math.round(Math.abs(v) * 100))} onChange={(v) => setTrack(t.id, { pan: v })} />
+          <div className="strip-btns">
+            <button type="button" className={'b-m' + (t.mute ? ' on' : '')} onClick={() => setTrack(t.id, { mute: !t.mute })} aria-pressed={t.mute} aria-label={'Muet ' + t.name}>M</button>
+            <button type="button" className={'b-s' + (t.solo ? ' on' : '')} onClick={() => setTrack(t.id, { solo: !t.solo })} aria-pressed={t.solo} aria-label={'Solo ' + t.name}>S</button>
+            <button type="button" className={'b-r' + (t.arm ? ' on' : '')} onClick={() => setTrack(t.id, 'arm')} aria-pressed={t.arm} aria-label={'Armer ' + t.name}>●</button>
+          </div>
+          <div className="strip-fader">
+            <Fader id={'fader-' + i} value={t.vol} label={'Volume ' + t.name} onChange={(v) => setTrack(t.id, { vol: v })} />
+            <Meter v={lv?.tracks[t.id] ?? 0} />
+          </div>
+          <b className="strip-db">{db(t.vol)}</b>
+          <div className="strip-name">{t.name}</div>
+        </div>
+      ))}
+      <Mastering p={p} upd={upd} lv={lv} />
+      <div className="strip master">
+        <div className="strip-ins"><span className="on">Limiteur</span><span className="on">Réverb</span></div>
+        <div className="strip-fader">
+          <Fader id="fader-master" value={p.master} label="Volume général" onChange={(v) => upd({ master: v })} />
+          <Meter v={lv?.master ?? 0} />
+        </div>
+        <b className="strip-db">{db(p.master)}</b>
+        <div className="strip-name">Master</div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Application ----------
+export default function App() {
+  const [p, setP] = useState(null);
+  const [sel, setSel] = useState(null);
+  const [clipSel, setClipSel] = useState(null);
+  const [view, setView] = useState('arrange');
+  const [zoom, setZoom] = useState(40); // pixels par temps
+  const [pos, setPos] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [rec, setRec] = useState(false);
+  const [setup, setSetup] = useState(false);
+  const [lv, setLv] = useState(null);
+  const [msg, setMsg] = useState('');
+  const pRef = useRef(null);
+  pRef.current = p;
+  const lane = useRef(null);
+
+  // chargement du projet sauvegardé
+  useEffect(() => {
+    loadProject().then((x) => { const q = x ?? newProject(); setP(q); setSel(q.tracks[0].id); });
+  }, []);
+  // moteur prêt dès le premier clic
+  const started = useRef(false);
+  const boot = useCallback(async () => { if (!started.current) { started.current = true; await E.init(); E.syncProject(pRef.current); } }, []);
+  useEffect(() => { if (p && started.current) E.syncProject(p); }, [p]);
+  // sauvegarde des réglages
+  useEffect(() => { if (!p) return undefined; const id = setTimeout(() => saveMeta(p), 400); return () => clearTimeout(id); }, [p]);
+
+  const upd = (o) => setP((x) => ({ ...x, ...o }));
+  const setTrack = (id, o) => setP((x) => ({
+    ...x,
+    tracks: x.tracks.map((t) => (o === 'arm' ? { ...t, arm: t.id === id ? !t.arm : false } : t.id === id ? { ...t, ...o } : t)),
+  }));
+
+  // position et vumètres
+  useEffect(() => {
+    let raf;
+    const loop = () => {
+      setPos(E.position());
+      setPlaying(E.isPlaying());
+      setRec(E.isRecording());
+      if (started.current) setLv(E.levels());
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  async function togglePlay() {
+    await boot();
+    if (E.isPlaying()) E.stop(); else E.play(pRef.current);
+  }
+  async function toggleRec() {
+    await boot();
+    if (E.isRecording()) { E.stop(); return; }
+    const q = pRef.current;
+    if (!E.inputOn()) { setSetup(true); setMsg('Branche d’abord ta guitare dans les réglages audio.'); return; }
+    if (!q.tracks.some((t) => t.arm)) { setMsg('Arme une piste (bouton ●) pour enregistrer dessus.'); return; }
+    setMsg('');
+    E.record(q, (r) => {
+      if (!r) { setMsg('Prise trop courte : rien n’a été gardé.'); return; }
+      const id = 'c' + Date.now().toString(36);
+      saveAudio(id, r.buffer);
+      setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === r.track ? { ...t, clips: [...t.clips, { id, start: r.start, buffer: r.buffer }] } : t)) }));
+      setClipSel(id);
+    });
+  }
+  function toStart() { E.locate(0); setPos(0); }
+  async function exportWav() {
+    await boot();
+    setMsg('Mixage en cours…');
+    const blob = await E.exportMix(pRef.current);
+    if (!blob) { setMsg('Rien à exporter : enregistre d’abord une piste.'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = ((pRef.current.name || 'mixage').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\- ]+/g, '').trim() || 'mixage') + '.wav';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setMsg('✓ Mixage téléchargé (fichier WAV).');
+  }
+  function deleteClip(id) {
+    deleteAudio(id);
+    setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.id !== id) })) }));
+    setClipSel(null);
+  }
+  function newSong() {
+    if (!confirm('Commencer un nouveau morceau ? Les prises actuelles seront effacées.')) return;
+    E.stop();
+    p.tracks.forEach((t) => { t.clips.forEach((c) => deleteAudio(c.id)); E.removeTrackChain(t.id); });
+    const q = newProject(); setP(q); setSel(q.tracks[0].id); E.locate(0);
+  }
+
+  // raccourcis clavier
+  useEffect(() => {
+    const on = (e) => {
+      if (e.target.closest('input, select, textarea, [role=slider]') && e.key !== ' ') return;
+      if (e.target.closest('input[type=text], select, textarea')) return;
+      if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+      else if (e.key === 'r' || e.key === 'R' || e.key === '*') toggleRec();
+      else if (e.key === 'Home' || e.key === ',') toStart();
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && clipSel) deleteClip(clipSel);
+      else if (e.key === 'c' || e.key === 'C') upd({ click: !pRef.current.click });
+      else if (e.key === 'Tab') { e.preventDefault(); setView((v) => (v === 'arrange' ? 'mixer' : 'arrange')); }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  });
+
+  const beat = p ? 60 / p.bpm : 0.5;
+  const pxs = zoom / beat; // pixels par seconde
+  const bars = useMemo(() => {
+    if (!p) return BARS;
+    let end = 0;
+    for (const t of p.tracks) for (const c of t.clips) end = Math.max(end, c.start + c.buffer.duration);
+    return Math.max(BARS, Math.ceil(end / (beat * p.beats)) + 8);
+  }, [p, beat]);
+  if (!p) return <div className="loading">Chargement…</div>;
+  const width = bars * p.beats * zoom;
+  const barAt = (s) => { const b = s / beat; return `${Math.floor(b / p.beats) + 1}.${Math.floor(b % p.beats) + 1}`; };
+  const time = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+  const selT = p.tracks.find((t) => t.id === sel);
+  const snapS = (s) => (p.snap ? Math.round(s / (beat / 2)) * (beat / 2) : s);
+
+  // déplacement d'une prise
+  function dragClip(e, t, c) {
+    e.stopPropagation();
+    setClipSel(c.id); setSel(t.id);
+    const x0 = e.clientX; const s0 = c.start;
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const s = Math.max(0, snapS(s0 + (ev.clientX - x0) / pxs));
+      setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: tt.clips.map((cc) => (cc.id === c.id ? { ...cc, start: s } : cc)) })) }));
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+  }
+  function seek(e) {
+    const r = lane.current.getBoundingClientRect();
+    const s = Math.max(0, (e.clientX - r.left) / pxs);
+    const was = E.locate(snapS(s));
+    setPos(snapS(s));
+    if (was) E.play(pRef.current);
+  }
+
+  return (
+    <div className="daw" onPointerDown={boot}>
+      {/* barre de transport */}
+      <header className="tbar">
+        <div className="brand"><span className="logo" aria-hidden="true" />Multipiste</div>
+        <input className="song-name" type="text" value={p.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Nom du morceau" />
+        <div className="transport" role="group" aria-label="Transport">
+          <button type="button" id="t-start" title="Retour au début (Début)" onClick={toStart}>⏮</button>
+          <button type="button" id="t-stop" title="Stop" onClick={() => E.stop()}>■</button>
+          <button type="button" id="t-play" className={playing && !rec ? 'on' : ''} title="Lecture / Stop (Espace)" onClick={togglePlay}>▶</button>
+          <button type="button" id="t-rec" className={'rec' + (rec ? ' on' : '')} title="Enregistrer (R)" onClick={toggleRec}>●</button>
+        </div>
+        <div className="lcd" aria-live="off">
+          <div><small>MESURE</small><b id="lcd-bar">{barAt(pos)}</b></div>
+          <div><small>TEMPS</small><b>{time(pos)}</b></div>
+          <div><small>TEMPO</small>
+            <span className="bpm">
+              <button type="button" onClick={() => upd({ bpm: Math.max(40, p.bpm - 1) })} aria-label="Tempo moins">−</button>
+              <input id="bpm" type="number" min="40" max="240" value={p.bpm} onChange={(e) => upd({ bpm: Math.max(40, Math.min(240, +e.target.value || 100)) })} aria-label="Tempo" />
+              <button type="button" onClick={() => upd({ bpm: Math.min(240, p.bpm + 1) })} aria-label="Tempo plus">+</button>
+            </span>
+          </div>
+          <div><small>MESURE</small>
+            <select value={p.beats} onChange={(e) => upd({ beats: +e.target.value })} aria-label="Temps par mesure"><option value="3">3/4</option><option value="4">4/4</option><option value="6">6/8</option></select>
+          </div>
+        </div>
+        <div className="tb-toggles">
+          <button type="button" id="t-click" className={p.click ? 'on' : ''} aria-pressed={p.click} onClick={() => upd({ click: !p.click })} title="Métronome (C)">♩ Clic</button>
+          <button type="button" id="t-count" className={p.countIn ? 'on' : ''} aria-pressed={p.countIn} onClick={() => upd({ countIn: !p.countIn })} title="Une mesure de décompte avant d’enregistrer">1-2-3-4</button>
+          <button type="button" className={p.snap ? 'on' : ''} aria-pressed={p.snap} onClick={() => upd({ snap: !p.snap })} title="Caler les prises sur la grille">⌗ Grille</button>
+        </div>
+        <div className="tb-right">
+          <div className="seg" role="group" aria-label="Vue">
+            <button type="button" id="v-arrange" aria-pressed={view === 'arrange'} onClick={() => setView('arrange')}>Arrangement</button>
+            <button type="button" id="v-mixer" aria-pressed={view === 'mixer'} onClick={() => setView('mixer')}>Console</button>
+          </div>
+          <button type="button" id="audio-setup" className={E.inputOn() ? 'in-ok' : 'in-off'} onClick={async () => { await boot(); setSetup(true); }}>
+            <i className="dot" /> {E.inputOn() ? 'Guitare branchée' : 'Réglages audio'}
+          </button>
+          <button type="button" id="b-master" className={p.mastering.on ? 'on' : ''} onClick={() => setView('mixer')} title="Mastering (dans la console)">Mastering</button>
+          <button type="button" id="export" onClick={exportWav}>⤓ Exporter</button>
+          <button type="button" onClick={newSong} title="Nouveau morceau">Nouveau</button>
+        </div>
+      </header>
+      {msg && <div className="msg" role="status">{msg} <button type="button" onClick={() => setMsg('')} aria-label="Fermer">✕</button></div>}
+
+      <div className="body">
+        <Inspector t={selT} p={p} upd={upd} setT={(o) => setTrack(sel, o)} />
+        {view === 'arrange' ? (
+          <section className="arrange">
+            <div className="arr-scroll">
+              <div className="arr-inner" style={{ width: HEAD + width }}>
+                {/* règle */}
+                <div className="ruler" style={{ paddingLeft: HEAD }}>
+                  <div className="ruler-head" style={{ width: HEAD }}>
+                    <label className="zoom">Zoom <input type="range" min="12" max="120" value={zoom} onChange={(e) => setZoom(+e.target.value)} /></label>
+                  </div>
+                  <div className="ruler-lane" style={{ width }} onPointerDown={seek} ref={lane}>
+                    {Array.from({ length: bars }, (_, b) => <span key={b} style={{ left: b * p.beats * zoom }}>{b + 1}</span>)}
+                  </div>
+                </div>
+                {/* pistes */}
+                {p.tracks.map((t, i) => (
+                  <div key={t.id} className={'track' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color, height: ROW }}>
+                    <div className="thead" style={{ width: HEAD }} onPointerDown={() => setSel(t.id)}>
+                      <span className="tnum">{i + 1}</span>
+                      <input type="text" className="tname" value={t.name} onChange={(e) => setTrack(t.id, { name: e.target.value })} aria-label={'Nom de la piste ' + (i + 1)} />
+                      <div className="tbtns">
+                        <button type="button" id={'arm-' + i} className={'b-r' + (t.arm ? ' on' : '')} aria-pressed={t.arm} title="Armer pour enregistrer" onClick={() => setTrack(t.id, 'arm')}>●</button>
+                        <button type="button" id={'mute-' + i} className={'b-m' + (t.mute ? ' on' : '')} aria-pressed={t.mute} title="Muet" onClick={() => setTrack(t.id, { mute: !t.mute })}>M</button>
+                        <button type="button" id={'solo-' + i} className={'b-s' + (t.solo ? ' on' : '')} aria-pressed={t.solo} title="Solo" onClick={() => setTrack(t.id, { solo: !t.solo })}>S</button>
+                        <span className="fxbadge" title="Effets actifs">{[t.fx.comp.on && 'C', t.fx.drive.on && 'OD', t.fx.amp.model !== 'none' && MODELS[t.fx.amp.model].name, t.fx.phaser.on && 'Ph', t.fx.chorus.on && 'Ch', t.fx.delay.on && 'Dl'].filter(Boolean).join(' · ')}</span>
+                      </div>
+                      <input type="range" className="hvol" min="0" max="1.2" step="0.01" value={t.vol} onChange={(e) => setTrack(t.id, { vol: +e.target.value })} aria-label={'Volume ' + t.name} />
+                      <div className="hmeter"><span style={{ width: Math.min(100, Math.max(0, (20 * Math.log10((lv?.tracks[t.id] ?? 0) + 1e-6) + 48) / 48 * 100)) + '%' }} /></div>
+                    </div>
+                    <div className="lane" style={{ width, backgroundSize: `${zoom}px 100%, ${zoom * p.beats}px 100%` }} onPointerDown={(e) => { setSel(t.id); setClipSel(null); seek(e); }}>
+                      {t.clips.map((c) => (
+                        <div key={c.id} className={'clip' + (clipSel === c.id ? ' sel' : '')} style={{ left: c.start * pxs, width: c.buffer.duration * pxs }}
+                          onPointerDown={(e) => dragClip(e, t, c)} title="Glisser pour déplacer · Suppr pour effacer">
+                          <span className="clip-name">{t.name}</span>
+                          <Wave buf={c.buffer} w={Math.max(2, Math.round(c.buffer.duration * pxs))} h={ROW - 22} color="rgba(0,0,0,.55)" />
+                        </div>
+                      ))}
+                      {rec && t.arm && E.position() > 0 && (
+                        <div className="clip recording" style={{ left: 0, width: 0 }} />
+                      )}
+                    </div>
+                  </div>
+                ))}
+                <div className="playhead" style={{ left: HEAD + pos * pxs }} />
+              </div>
+            </div>
+            <footer className="hint">
+              Espace : lecture/stop · R : enregistrer · Début : retour au début · C : métronome · Suppr : effacer la prise choisie · Tab : console
+              {clipSel && <button type="button" onClick={() => deleteClip(clipSel)}>🗑 Effacer la prise</button>}
+            </footer>
+          </section>
+        ) : (
+          <section className="mixer-wrap">
+            <Mixer p={p} setTrack={setTrack} upd={upd} sel={sel} setSel={setSel} lv={lv} />
+          </section>
+        )}
+      </div>
+      <footer className="credits">{IR_CREDIT} · {REV_CREDIT}</footer>
+      {setup && <AudioSetup p={p} upd={upd} lv={lv} onClose={() => setSetup(false)} />}
+    </div>
+  );
+}
