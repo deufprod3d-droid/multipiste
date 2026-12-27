@@ -341,7 +341,12 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv, docked }) {
 export default function App() {
   const [p, setP] = useState(null);
   const [sel, setSel] = useState(null);
-  const [clipSel, setClipSel] = useState(null);
+  // sélection de prises (plusieurs possibles) ; la dernière choisie sert à la barre d'édition
+  const [selClips, setSelClips] = useState([]);
+  const clipSel = selClips[selClips.length - 1] ?? null;
+  const setClipSel = (id) => setSelClips(id ? [id] : []);
+  const clipboard = useRef(null);
+  const [band, setBand] = useState(null); // rectangle de sélection à la souris
   const [view, setView] = useState('arrange');
   const [dock, setDock] = useState(localStorage.getItem('mp-dock') !== '0'); // console en bas des pistes
   useEffect(() => { localStorage.setItem('mp-dock', dock ? '1' : '0'); }, [dock]);
@@ -455,6 +460,45 @@ export default function App() {
     setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.id !== id) })) }));
     setClipSel(null);
   }
+  // effacer plusieurs prises : le son n'est supprimé que s'il ne sert plus
+  function deleteClips(ids) {
+    const q = pRef.current;
+    const gone = allClips(q).filter(({ c }) => ids.includes(c.id));
+    const left = allClips(q).filter(({ c }) => !ids.includes(c.id));
+    new Set(gone.map(({ c }) => c.aid)).forEach((aid) => { if (!left.some(({ c }) => c.aid === aid)) deleteAudio(aid); });
+    setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !ids.includes(c.id)) })) }));
+    setSelClips([]);
+  }
+  // copie d'un bloc de prises : chacune garde sa piste et son écart avec la première
+  function blockOf(ids) {
+    const items = allClips(pRef.current).filter(({ c }) => ids.includes(c.id));
+    if (!items.length) return null;
+    const a = Math.min(...items.map(({ c }) => c.start));
+    const b = Math.max(...items.map(({ c }) => c.start + c.len));
+    return { a, b, items: items.map(({ t, c }) => ({ track: t.id, clip: c, rel: c.start - a })) };
+  }
+  function pasteBlock(blk, at) {
+    const made = blk.items.map((it) => ({ track: it.track, clip: { ...it.clip, id: newId(), start: Math.max(0, at + it.rel) } }));
+    setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: [...t.clips, ...made.filter((m) => m.track === t.id).map((m) => m.clip)] })) }));
+    setSelClips(made.map((m) => m.clip.id));
+    return made.length;
+  }
+  function duplicateSel() {
+    if (selClips.length <= 1) { duplicateClip(); return; }
+    const blk = blockOf(selClips);
+    if (blk) { const n = pasteBlock(blk, blk.b); setMsg(`✓ ${n} prises recopiées juste après.`); }
+  }
+  function copySel() {
+    const blk = blockOf(selClips);
+    if (blk) { clipboard.current = blk; setMsg(`✓ ${blk.items.length} prise${blk.items.length > 1 ? 's' : ''} copiée${blk.items.length > 1 ? 's' : ''} : place le curseur et fais Ctrl+V.`); }
+  }
+  function pasteAtCursor() {
+    if (!clipboard.current) { setMsg('Rien à coller : choisis des prises et fais Ctrl+C.'); return; }
+    const n = pasteBlock(clipboard.current, snapS(E.position()));
+    setMsg(`✓ ${n} prise${n > 1 ? 's' : ''} collée${n > 1 ? 's' : ''} au curseur.`);
+  }
+  const selectAll = () => setSelClips(allClips(pRef.current).map(({ c }) => c.id));
+
   const updClip = (id, o) => setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.id === id ? { ...c, ...(typeof o === 'function' ? o(c) : o) } : c)) })) }));
   const newId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   // couper la prise choisie au niveau du curseur
@@ -575,8 +619,12 @@ export default function App() {
       if (e.key === ' ') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'r' || e.key === 'R' || e.key === '*') toggleRec();
       else if (e.key === 'Home' || e.key === ',') toStart();
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && clipSel) deleteClip(clipSel);
-      else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && clipSel) { e.preventDefault(); duplicateClip(); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && selClips.length) deleteClips(selClips);
+      else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && selClips.length) { e.preventDefault(); duplicateSel(); }
+      else if ((e.key === 'a' || e.key === 'A') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); selectAll(); }
+      else if ((e.key === 'c' || e.key === 'C') && (e.ctrlKey || e.metaKey)) { if (selClips.length) { e.preventDefault(); copySel(); } }
+      else if ((e.key === 'v' || e.key === 'V') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pasteAtCursor(); }
+      else if (e.key === 'Escape') setSelClips([]);
       else if ((e.key === 'x' || e.key === 'X') && clipSel) splitClip();
       else if (e.key === 'c' || e.key === 'C') upd({ click: !pRef.current.click });
       else if (e.key === 'l' || e.key === 'L') toggleLoop();
@@ -607,13 +655,25 @@ export default function App() {
   // mode : move (déplacer), left / right (raccourcir), fin / fout (fondus)
   function dragClip(e, t, c, mode = 'move') {
     e.stopPropagation();
-    setClipSel(c.id); setSel(t.id);
+    setSel(t.id);
+    if (mode === 'move' && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      setSelClips((s) => (s.includes(c.id) ? s.filter((x) => x !== c.id) : [...s, c.id]));
+      return;
+    }
+    const group = mode === 'move' && selClips.includes(c.id) && selClips.length > 1 ? selClips : null;
+    if (!group) setClipSel(c.id); else setSelClips([...selClips.filter((x) => x !== c.id), c.id]);
+    const starts = group ? new Map(allClips(pRef.current).filter(({ c: cc }) => group.includes(cc.id)).map(({ c: cc }) => [cc.id, cc.start])) : null;
+    const minStart = starts ? Math.min(...starts.values()) : 0;
     const x0 = e.clientX;
     const el = e.currentTarget; el.setPointerCapture(e.pointerId);
     const full = c.buffer.duration;
     const move = (ev) => {
       const d = (ev.clientX - x0) / pxs;
-      if (mode === 'move') updClip(c.id, { start: Math.max(0, snapS(c.start + d)) });
+      if (mode === 'move' && group) {
+        // tout le groupe bouge du même écart, calé sur la prise tenue
+        const dd = Math.max(-minStart, snapS(c.start + d) - c.start);
+        setP((x) => ({ ...x, tracks: x.tracks.map((tt) => ({ ...tt, clips: tt.clips.map((cc) => (starts.has(cc.id) ? { ...cc, start: starts.get(cc.id) + dd } : cc)) })) }));
+      } else if (mode === 'move') updClip(c.id, { start: Math.max(0, snapS(c.start + d)) });
       else if (mode === 'right') updClip(c.id, { len: Math.max(0.05, Math.min(full - (c.offset || 0), c.len + d)) });
       else if (mode === 'left') {
         const dd = Math.max(-(c.offset || 0), Math.min(c.len - 0.05, d));
@@ -670,6 +730,32 @@ export default function App() {
       const l = pRef.current.loop;
       if (mode === 'new' && l && l.b - l.a < 0.25) setP((x) => ({ ...x, loop: l0 })); // simple clic : rien ne change
       setTimeout(restartIfPlaying, 0);
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+  }
+
+  function laneDown(e, t) {
+    setSel(t.id);
+    const x0 = e.clientX; const y0 = e.clientY;
+    const add = e.ctrlKey || e.metaKey || e.shiftKey;
+    const before = add ? selClips : [];
+    let moved = false;
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      if (!moved && Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 6) return;
+      moved = true;
+      const r = { l: Math.min(x0, ev.clientX), r: Math.max(x0, ev.clientX), t: Math.min(y0, ev.clientY), b: Math.max(y0, ev.clientY) };
+      setBand(r);
+      const hit = [...document.querySelectorAll('.clip[data-id]')].filter((n) => {
+        const b = n.getBoundingClientRect();
+        return b.right > r.l && b.left < r.r && b.bottom > r.t && b.top < r.b;
+      }).map((n) => n.dataset.id);
+      setSelClips([...new Set([...before, ...hit])]);
+    };
+    const up = (ev) => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up);
+      setBand(null);
+      if (!moved) { if (!add) setSelClips([]); seek(ev); }
     };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
   }
@@ -777,12 +863,12 @@ export default function App() {
                       <input type="range" className="hvol" min="0" max="1.2" step="0.01" value={t.vol} onChange={(e) => setTrack(t.id, { vol: +e.target.value })} aria-label={'Volume ' + t.name} />
                       <div className="hmeter"><span style={{ width: Math.min(100, Math.max(0, (20 * Math.log10((lv?.tracks[t.id] ?? 0) + 1e-6) + 48) / 48 * 100)) + '%' }} /></div>
                     </div>
-                    <div className="lane" style={{ width, backgroundSize: `${zoom}px 100%, ${zoom * p.beats}px 100%` }} onPointerDown={(e) => { setSel(t.id); setClipSel(null); seek(e); }}>
+                    <div className="lane" style={{ width, backgroundSize: `${zoom}px 100%, ${zoom * p.beats}px 100%` }} onPointerDown={(e) => laneDown(e, t)}>
                       {t.clips.map((c) => {
                         const w = Math.max(2, Math.round(c.len * pxs));
                         const fi = (c.fin || 0) * pxs; const fo = (c.fout || 0) * pxs;
                         return (
-                          <div key={c.id} className={'clip' + (clipSel === c.id ? ' sel' : '')} style={{ left: c.start * pxs, width: c.len * pxs }}
+                          <div key={c.id} data-id={c.id} className={'clip' + (selClips.includes(c.id) ? ' sel' : '')} style={{ left: c.start * pxs, width: c.len * pxs }}
                             onPointerDown={(e) => dragClip(e, t, c)} title="Glisser pour déplacer · bords : raccourcir · coins du haut : fondus">
                             <span className="clip-name">{t.name}{c.gain && Math.abs(c.gain - 1) > 0.01 ? ` (${db(c.gain)} dB)` : ''}</span>
                             <Wave buf={c.buffer} offset={c.offset || 0} len={c.len} w={w} h={rowH - 22} color="rgba(0,0,0,.55)" />
@@ -823,9 +909,19 @@ export default function App() {
               </div>
             </div>
             {(() => {
+              if (selClips.length > 1) return (
+                <footer className="hint clipbar">
+                  <b>{selClips.length} prises sélectionnées</b>
+                  <button type="button" id="sel-dup" onClick={duplicateSel}>⧉ Recopier à la suite (Ctrl+D)</button>
+                  <button type="button" id="sel-copy" onClick={copySel}>Copier (Ctrl+C)</button>
+                  <button type="button" id="sel-paste" onClick={pasteAtCursor}>Coller au curseur (Ctrl+V)</button>
+                  <button type="button" id="sel-del" onClick={() => deleteClips(selClips)}>🗑 Effacer (Suppr)</button>
+                  <span className="muted">Glisser une prise du groupe les déplace toutes · Échap : désélectionner</span>
+                </footer>
+              );
               const hit = allClips(p).find(({ c }) => c.id === clipSel);
               if (!hit) return (
-                <footer className="hint">Espace : lecture/stop · R : enregistrer · L : boucle · Début : retour au début · C : métronome · X : couper la prise au curseur · Ctrl+D : dupliquer · Suppr : effacer · Tab : console</footer>
+                <footer className="hint">Glisser sur les pistes : sélectionner des prises · Ctrl+A : tout · Espace : lecture/stop · R : enregistrer · L : boucle · Début : retour au début · C : métronome · X : couper la prise au curseur · Ctrl+D : dupliquer · Suppr : effacer · Tab : console</footer>
               );
               const c = hit.c;
               return (
@@ -833,6 +929,8 @@ export default function App() {
                   <b style={{ color: hit.t.color }}>Prise : {hit.t.name}</b>
                   <button type="button" id="clip-split" onClick={() => splitClip()}>✂ Couper au curseur (X)</button>
                   <button type="button" id="clip-dup" onClick={() => duplicateClip()}>⧉ Dupliquer (Ctrl+D)</button>
+                  <button type="button" onClick={copySel}>Copier (Ctrl+C)</button>
+                  <button type="button" onClick={pasteAtCursor}>Coller (Ctrl+V)</button>
                   <button type="button" id="clip-loop" onClick={() => { const bt = 60 / p.bpm; setP((x) => ({ ...x, loop: { on: true, a: Math.round((c.start / bt) * 4) / 4, b: Math.round(((c.start + c.len) / bt) * 4) / 4 } })); setTimeout(restartIfPlaying, 0); }}>⟲ Boucler sur la prise</button>
                   <Knob id="clip-gain" label="Volume prise" size={32} cap={CAP.vol} value={20 * Math.log10(c.gain ?? 1)} min={-24} max={12} step={0.5} def={0} fmt={(v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB'} onChange={(v) => updClip(c.id, { gain: 10 ** (v / 20) })} />
                   <Knob label="Fondu entrée" size={32} cap={CAP.time} value={c.fin || 0} max={Math.min(5, c.len)} step={0.01} def={0} fmt={(v) => v.toFixed(2) + ' s'} onChange={(v) => updClip(c.id, { fin: v })} />
@@ -855,6 +953,7 @@ export default function App() {
         )}
       </div>
       <footer className="credits">{IR_CREDIT} · {REV_CREDIT}</footer>
+      {band && <div className="selband" style={{ left: band.l, top: band.t, width: band.r - band.l, height: band.b - band.t }} />}
       {stems && (
         <div className="modal" role="dialog" aria-label="Exporter les pistes" onKeyDown={(e) => e.stopPropagation()}>
           <div className="modal-box">
