@@ -285,3 +285,41 @@ input[type=text], input[type=number] { background: #0e0f11; border: 1px solid va
 .song-list li.cur .song-open { border-color: var(--acc); background: #2a1e1a; }
 .song-del { width: 44px; }
 .good { color: #9fe870; }
+
+/* console en bas des pistes */
+.arrange { display: flex; flex-direction: column; }
+.arrange .arr-scroll { flex: 1 1 auto; min-height: 0; }
+.arrange.with-dock .arr-scroll { flex: 0 1 auto; min-height: 170px; }
+.arrange > .hint { flex: none; }
+.dock { flex: 1 1 0; min-height: 300px; overflow: auto; border-top: 2px solid #000; box-shadow: inset 0 2px 0 #ffffff10;
+  background: repeating-linear-gradient(90deg, #191b1e 0 1px, #1c1e22 1px 4px); }
+.mixer.docked { padding: 8px; gap: 4px; min-height: 100%; }
+.mixer.docked .strip { padding: 6px 4px; gap: 4px; }
+.mixer.docked .strip-ins { flex-direction: row; flex-wrap: wrap; gap: 2px; }
+.mixer.docked .strip-ins span { font-size: 0; width: 9px; height: 9px; padding: 0; border-radius: 50%; }
+.mixer.docked .strip-ins span.on { background: var(--acc); box-shadow: 0 0 5px var(--acc); }
+.mixer.docked .strip-sends { display: flex; gap: 2px; }
+.mixer.docked .strip .knob { width: 36px; }
+.mixer.docked .knob-label { font-size: 8.5px; letter-spacing: .02em; }
+.mixer.docked .knob-num { font-size: 9.5px; }
+.mixer.docked .strip-fader { min-height: 110px; padding: 2px 0; }
+.mixer.docked .fader-scale, .mixer.docked .fader-slot { top: 10px; bottom: 10px; }
+.mixer.docked .vfader::-webkit-slider-thumb { height: 34px; }
+.mixer.docked .strip-fader .vmeter { margin-top: 10px; margin-bottom: 10px; }
+.mixer.docked .bus-ctl { min-height: 0; }
+.mixer.docked .strip-name { padding: 2px 1px; }
+.strip-sends { display: contents; }
+#b-dock[aria-pressed=true] { background: #3a2a24; color: #ffd8cd; }
+.dock { min-height: 372px; }
+.arrange.with-dock .arr-scroll { min-height: 150px; }
+.arrange.with-dock .thead { padding-top: 2px; padding-bottom: 2px; gap: 1px 6px; }
+.arrange.with-dock .tname { padding: 0 4px !important; }
+.mixer.docked .strip-sends { gap: 0; }
+.mixer.docked .strip .knob { width: 25px; }
+.mixer.docked .knob-label { font-size: 8px; letter-spacing: 0; }
+.mixer.docked .knob-num { font-size: 8.5px; padding: 0 2px; }
+.mixer.docked { height: 100%; min-height: 0; align-items: stretch; }
+.mixer.docked .strip { height: 100%; min-height: 0; }
+.mixer.docked .strip-fader { min-height: 0; flex: 1 1 0; }
+.mixer.docked .mastering { align-self: stretch; height: 100%; overflow-y: auto; }
+.mixer.docked .mastering { grid-auto-rows: max-content; align-content: start; }

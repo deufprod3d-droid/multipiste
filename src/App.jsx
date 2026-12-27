@@ -6,7 +6,7 @@ import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject, li
 import Knob, { ten, pct, CAP } from './Knob.jsx';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
-const ROW = 76;     // hauteur d'une piste
+const ROW = 76;     // hauteur d'une piste (64 quand la console est en bas)
 const BARS = 64;    // longueur de la règle (mesures)
 const db = (v) => (v <= 0.0001 ? '−∞' : (20 * Math.log10(v)).toFixed(1));
 const clone = (x) => structuredClone({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: [] })) });
@@ -282,10 +282,10 @@ function Meter({ v }) {
   // le dégradé est fixe sur toute la hauteur : seule la partie allumée se voit
   return <div className="vmeter"><span style={{ height: '100%', clipPath: `inset(${100 - h}% 0 0 0)` }} /></div>;
 }
-function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
+function Mixer({ p, setTrack, upd, sel, setSel, lv, docked }) {
   const ins = [['comp', 'Comp'], ['drive', 'Drive'], ['amp', 'Ampli'], ['phaser', 'Phaser'], ['chorus', 'Chorus'], ['delay', 'Delay']];
   return (
-    <div className="mixer">
+    <div className={'mixer' + (docked ? ' docked' : '')}>
       {p.tracks.map((t, i) => (
         <div key={t.id} className={'strip' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color }} onClick={() => setSel(t.id)}>
           <div className="strip-ins">
@@ -294,9 +294,11 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
               return <span key={k} className={on ? 'on' : ''}>{k === 'amp' && on ? MODELS[t.fx.amp.model].name : n}</span>;
             })}
           </div>
-          <Knob label="Rév." size={40} cap={CAP.send} value={t.fx.reverb} def={0.15} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, reverb: v } })} />
-          <Knob label="Dly" size={40} cap={CAP.time} value={t.fx.dsend ?? 0} def={0} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, dsend: v } })} />
-          <Knob label="Pan" size={40} cap={CAP.pan} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G' : 'D') + Math.round(Math.abs(v) * 100))} onChange={(v) => setTrack(t.id, { pan: v })} />
+          <div className="strip-sends">
+            <Knob label="Rév." size={docked ? 26 : 40} cap={CAP.send} value={t.fx.reverb} def={0.15} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, reverb: v } })} />
+            <Knob label="Dly" size={docked ? 26 : 40} cap={CAP.time} value={t.fx.dsend ?? 0} def={0} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, dsend: v } })} />
+            <Knob label="Pan" size={docked ? 26 : 40} cap={CAP.pan} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G' : 'D') + Math.round(Math.abs(v) * 100))} onChange={(v) => setTrack(t.id, { pan: v })} />
+          </div>
           <div className="strip-btns">
             <button type="button" className={'b-m' + (t.mute ? ' on' : '')} onClick={() => setTrack(t.id, { mute: !t.mute })} aria-pressed={t.mute} aria-label={'Muet ' + t.name}>M</button>
             <button type="button" className={'b-s' + (t.solo ? ' on' : '')} onClick={() => setTrack(t.id, { solo: !t.solo })} aria-pressed={t.solo} aria-label={'Solo ' + t.name}>S</button>
@@ -341,6 +343,8 @@ export default function App() {
   const [sel, setSel] = useState(null);
   const [clipSel, setClipSel] = useState(null);
   const [view, setView] = useState('arrange');
+  const [dock, setDock] = useState(localStorage.getItem('mp-dock') !== '0'); // console en bas des pistes
+  useEffect(() => { localStorage.setItem('mp-dock', dock ? '1' : '0'); }, [dock]);
   const [zoom, setZoom] = useState(40); // pixels par temps
   const [pos, setPos] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -595,6 +599,7 @@ export default function App() {
   const barAt = (s) => { const b = s / beat; return `${Math.floor(b / p.beats) + 1}.${Math.floor(b % p.beats) + 1}`; };
   const time = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
   const selT = p.tracks.find((t) => t.id === sel);
+  const rowH = dock && view === 'arrange' ? 64 : ROW;
   const loop = p.loop ?? { on: false, a: 0, b: 4 * p.beats };
   const snapS = (s) => (p.snap ? Math.round(s / (beat / 2)) * (beat / 2) : s);
 
@@ -713,6 +718,7 @@ export default function App() {
           <div className="seg" role="group" aria-label="Vue">
             <button type="button" id="v-arrange" aria-pressed={view === 'arrange'} onClick={() => setView('arrange')}>Arrangement</button>
             <button type="button" id="v-mixer" aria-pressed={view === 'mixer'} onClick={() => setView('mixer')}>Console</button>
+            {view === 'arrange' && <button type="button" id="b-dock" aria-pressed={dock} onClick={() => setDock(!dock)} title="Afficher la console sous les pistes">▤ Console en bas</button>}
           </div>
           <button type="button" id="audio-setup" className={E.inputOn() ? 'in-ok' : 'in-off'} onClick={async () => { await boot(); setSetup(true); }}>
             <i className="dot" /> {E.inputOn() ? 'Guitare branchée' : 'Réglages audio'}
@@ -721,7 +727,8 @@ export default function App() {
           <button type="button" id="export" onClick={exportWav} title="Le mixage complet en un fichier WAV">⤓ Exporter</button>
           <button type="button" id="export-stems" onClick={async () => { await boot(); setStems({ raw: false, project: true, mix: true }); }} title="Un fichier WAV par piste, rangés dans un dossier de ton PC">⤓ Pistes</button>
           <button type="button" id="b-songs" onClick={showSongs} title="Mes morceaux : ouvrir, créer, enregistrer">📁 Morceaux</button>
-          <button type="button" id="b-save" onClick={saveFile} title="Enregistrer le projet dans un fichier (Ctrl+S)">💾</button>
+          <button type="button" id="b-open" onClick={() => fileIn.current?.click()} title="Ouvrir un morceau enregistré sur le PC (Ctrl+O)">📂 Ouvrir</button>
+          <button type="button" id="b-save" onClick={saveFile} title="Enregistrer le projet dans un fichier (Ctrl+S)">💾 Enregistrer</button>
           <input ref={fileIn} type="file" accept=".multipiste" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
         </div>
       </header>
@@ -730,7 +737,7 @@ export default function App() {
       <div className="body">
         <Inspector t={selT} p={p} upd={upd} setT={(o) => setTrack(sel, o)} />
         {view === 'arrange' ? (
-          <section className="arrange">
+          <section className={'arrange' + (dock ? ' with-dock' : '')}>
             <div className="arr-scroll">
               <div className="arr-inner" style={{ width: HEAD + width }}>
                 {/* règle */}
@@ -753,7 +760,7 @@ export default function App() {
                 </div>
                 {/* pistes */}
                 {p.tracks.map((t, i) => (
-                  <div key={t.id} className={'track' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color, height: ROW }}>
+                  <div key={t.id} className={'track' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color, height: rowH }}>
                     <div className="thead" style={{ width: HEAD }} onPointerDown={() => setSel(t.id)}>
                       <span className="tnum">{i + 1}</span>
                       <input type="text" className="tname" value={t.name} onChange={(e) => setTrack(t.id, { name: e.target.value })} aria-label={'Nom de la piste ' + (i + 1)} />
@@ -778,10 +785,10 @@ export default function App() {
                           <div key={c.id} className={'clip' + (clipSel === c.id ? ' sel' : '')} style={{ left: c.start * pxs, width: c.len * pxs }}
                             onPointerDown={(e) => dragClip(e, t, c)} title="Glisser pour déplacer · bords : raccourcir · coins du haut : fondus">
                             <span className="clip-name">{t.name}{c.gain && Math.abs(c.gain - 1) > 0.01 ? ` (${db(c.gain)} dB)` : ''}</span>
-                            <Wave buf={c.buffer} offset={c.offset || 0} len={c.len} w={w} h={ROW - 22} color="rgba(0,0,0,.55)" />
-                            <svg className="fades" width={w} height={ROW - 8} aria-hidden="true">
-                              {fi > 1 && <path d={`M0 ${ROW - 8} L${fi} 0 L0 0 Z`} />}
-                              {fo > 1 && <path d={`M${w} ${ROW - 8} L${w - fo} 0 L${w} 0 Z`} />}
+                            <Wave buf={c.buffer} offset={c.offset || 0} len={c.len} w={w} h={rowH - 22} color="rgba(0,0,0,.55)" />
+                            <svg className="fades" width={w} height={rowH - 8} aria-hidden="true">
+                              {fi > 1 && <path d={`M0 ${rowH - 8} L${fi} 0 L0 0 Z`} />}
+                              {fo > 1 && <path d={`M${w} ${rowH - 8} L${w - fo} 0 L${w} 0 Z`} />}
                             </svg>
                             <i className="edge l" onPointerDown={(e) => dragClip(e, t, c, 'left')} />
                             <i className="edge r" onPointerDown={(e) => dragClip(e, t, c, 'right')} />
@@ -793,7 +800,7 @@ export default function App() {
                       {t.show && (() => {
                         const [lo, hi, fmt] = AUTO[t.show];
                         const pts = t.auto[t.show] || [];
-                        const h = ROW - 2;
+                        const h = rowH - 2;
                         const y = (v) => (1 - (v - lo) / (hi - lo)) * h;
                         const base = t.show === 'vol' ? t.vol : t.pan;
                         const line = pts.length ? [[0, pts[0][1]], ...pts, [width / pxs, pts[pts.length - 1][1]]] : [[0, base], [width / pxs, base]];
@@ -835,6 +842,11 @@ export default function App() {
                 </footer>
               );
             })()}
+            {dock && (
+              <div className="dock" aria-label="Console">
+                <Mixer p={p} setTrack={setTrack} upd={upd} sel={sel} setSel={setSel} lv={lv} docked />
+              </div>
+            )}
           </section>
         ) : (
           <section className="mixer-wrap">
