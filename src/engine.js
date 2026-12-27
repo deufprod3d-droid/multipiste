@@ -32,7 +32,82 @@ class Cap extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('cap', Cap);`;
+registerProcessor('cap', Cap);
+class Gate extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.on = false; this.th = Math.pow(10, -50 / 20); this.env = 0; this.g = 1;
+    this.port.onmessage = (e) => {
+      if ('on' in e.data) this.on = e.data.on;
+      if ('db' in e.data) this.th = Math.pow(10, e.data.db / 20);
+    };
+  }
+  process(inputs, outputs) {
+    const inp = inputs[0][0], out = outputs[0][0];
+    if (!inp || !out) return true;
+    const att = 1 - Math.exp(-1 / (sampleRate * 0.002));
+    const rel = 1 - Math.exp(-1 / (sampleRate * 0.12));
+    for (let i = 0; i < inp.length; i++) {
+      const a = Math.abs(inp[i]);
+      this.env += (a > this.env ? att : rel) * (a - this.env);
+      const target = !this.on || this.env > this.th ? 1 : 0;
+      this.g += (target > this.g ? 0.02 : 0.0008) * (target - this.g);
+      out[i] = inp[i] * this.g;
+    }
+    return true;
+  }
+}
+registerProcessor('gate-proc', Gate);
+class Pitch extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.N = 1 << 15;
+    this.buf = new Float32Array(this.N);
+    this.w = 0;
+    this.ph = 0;
+    this.ratio = 0.5;
+    this.win = Math.round(sampleRate * 0.05);
+    this.port.onmessage = (e) => { if ('semi' in e.data) this.ratio = Math.pow(2, e.data.semi / 12); };
+  }
+  read(d) {
+    const N = this.N;
+    let pos = this.w - d;
+    while (pos < 0) pos += N;
+    const i = Math.floor(pos);
+    const f = pos - i;
+    return this.buf[i % N] * (1 - f) + this.buf[(i + 1) % N] * f;
+  }
+  process(inputs, outputs) {
+    const inp = inputs[0][0], out = outputs[0][0];
+    if (!out) return true;
+    const W = this.win, step = (1 - this.ratio) / W;
+    for (let i = 0; i < out.length; i++) {
+      this.buf[this.w] = inp ? inp[i] : 0;
+      let p1 = this.ph, p2 = p1 + 0.5;
+      if (p2 >= 1) p2 -= 1;
+      const y = this.read(p1 * W + 2) * Math.sin(Math.PI * p1) + this.read(p2 * W + 2) * Math.sin(Math.PI * p2);
+      out[i] = y;
+      this.ph += step;
+      if (this.ph >= 1) this.ph -= 1;
+      if (this.ph < 0) this.ph += 1;
+      this.w = (this.w + 1) % this.N;
+    }
+    return true;
+  }
+}
+registerProcessor('pitch-proc', Pitch);
+`;
+
+// charge les processeurs (enregistrement, noise gate, whammy) dans un contexte audio
+async function addWorklets(c) {
+  try {
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await c.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    c.__wk = true;
+  } catch { c.__wk = false; }
+  return c.__wk;
+}
 
 // ---------- Réverb ----------
 function synthIR(c, seconds = 2.4) {
@@ -67,8 +142,52 @@ function stage(c, first, last) {
 
 // compresseur → overdrive → ampli → phaser → chorus → delay → panoramique → volume → mute → sortie ;
 // envoi réverb après le volume
+function fuzzCurve(amount) {
+  const k = 4 + amount * 120; const n = 2048; const cv = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; const y = Math.sign(x) * (1 - Math.exp(-k * Math.abs(x + 0.08 * x * x))); cv[i] = Math.max(-0.9, Math.min(1, y)); }
+  return cv;
+}
+function distCurve(amount) {
+  const k = 8 + amount * 160; const n = 2048; const cv = new Float32Array(n); const norm = Math.atan(k);
+  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; cv[i] = Math.atan(k * (x + 0.03)) / norm; }
+  return cv;
+}
+export const EQ_BANDS = [100, 200, 400, 800, 1600, 3200];
+export const WHAMMY = [[-12, '−1 oct.'], [-5, '−4te'], [7, '+5te'], [12, '+1 oct.']];
+
 function makeChain(c, dest, revBus, dlyBus) {
   const input = c.createGain();
+  // wah : filtre passe-bande balayé (position, ou balancier automatique)
+  const wBp = c.createBiquadFilter(); wBp.type = 'bandpass'; wBp.Q.value = 5; wBp.frequency.value = 800;
+  const wMk = c.createGain(); wMk.gain.value = 3.2; wBp.connect(wMk);
+  const wLfo = c.createOscillator(); const wDepth = c.createGain(); wDepth.gain.value = 0; wLfo.connect(wDepth).connect(wBp.frequency); wLfo.start();
+  const wah = stage(c, wBp, wMk);
+  // whammy (transposition)
+  const whIn = c.createGain(); const whOut = c.createGain(); const whDry = c.createGain(); const whWet = c.createGain(); whWet.gain.value = 0;
+  const pitch = c.__wk ? new AudioWorkletNode(c, 'pitch-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }) : null;
+  whIn.connect(whDry).connect(whOut);
+  if (pitch) whIn.connect(pitch).connect(whWet).connect(whOut);
+  // fuzz
+  const fPre = c.createGain(); const fHp = c.createBiquadFilter(); fHp.type = 'highpass'; fHp.frequency.value = 120;
+  const fSh = c.createWaveShaper(); fSh.oversample = '4x';
+  const fTone = c.createBiquadFilter(); fTone.type = 'lowpass'; fTone.frequency.value = 3000;
+  const fPost = c.createGain(); fPost.gain.value = 0.25;
+  fPre.connect(fHp).connect(fSh).connect(fTone).connect(fPost);
+  const fuzz = stage(c, fPre, fPost);
+  let fuzzFor = -1;
+  // distortion
+  const xPre = c.createGain(); const xHp = c.createBiquadFilter(); xHp.type = 'highpass'; xHp.frequency.value = 300;
+  const xSh = c.createWaveShaper(); xSh.oversample = '4x';
+  const xMid = c.createBiquadFilter(); xMid.type = 'peaking'; xMid.frequency.value = 700; xMid.Q.value = 0.8; xMid.gain.value = -4;
+  const xTone = c.createBiquadFilter(); xTone.type = 'lowpass'; xTone.frequency.value = 4000;
+  const xPost = c.createGain(); xPost.gain.value = 0.22;
+  xPre.connect(xHp).connect(xSh).connect(xMid).connect(xTone).connect(xPost);
+  const dist = stage(c, xPre, xPost);
+  let distFor = -1;
+  // noise gate
+  const gIn = c.createGain(); const gOut = c.createGain();
+  const gateNode = c.__wk ? new AudioWorkletNode(c, 'gate-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }) : null;
+  if (gateNode) gIn.connect(gateNode).connect(gOut); else gIn.connect(gOut);
   // compresseur
   const cp = c.createDynamicsCompressor(); cp.ratio.value = 6; cp.attack.value = 0.005; cp.release.value = 0.2;
   const cpMk = c.createGain(); cpMk.gain.value = 1.6; cp.connect(cpMk);
@@ -81,13 +200,17 @@ function makeChain(c, dest, revBus, dlyBus) {
   dPre.connect(dHp).connect(dSh).connect(dTone).connect(dPost);
   const drive = stage(c, dPre, dPost);
   let curveFor = -1;
-  input.connect(comp.input); comp.output.connect(drive.input);
+  input.connect(wah.input); wah.output.connect(comp.input); comp.output.connect(whIn); whOut.connect(fuzz.input); fuzz.output.connect(drive.input);
+  drive.output.connect(dist.input); dist.output.connect(gIn);
   const ampIn = c.createGain();
   const dryIn = c.createGain();
   const amp = createAmp(c);
   const post = c.createGain();
-  drive.output.connect(ampIn).connect(amp.input); amp.output.connect(post);
-  drive.output.connect(dryIn).connect(post);
+  gOut.connect(ampIn).connect(amp.input); amp.output.connect(post);
+  gOut.connect(dryIn).connect(post);
+  // égaliseur 6 bandes (après l'ampli)
+  const eq = EQ_BANDS.map((f) => { const b = c.createBiquadFilter(); b.type = 'peaking'; b.frequency.value = f; b.Q.value = 1.1; b.gain.value = 0; return b; });
+  for (let i = 0; i < eq.length - 1; i++) eq[i].connect(eq[i + 1]);
   // phaser : 6 passe-tout balayés
   const phOut = c.createGain(); const phWet = c.createGain(); phWet.gain.value = 0;
   const phLfo = c.createOscillator(); const phDepth = c.createGain(); phDepth.gain.value = 700; phLfo.connect(phDepth); phLfo.start();
@@ -95,7 +218,7 @@ function makeChain(c, dest, revBus, dlyBus) {
   for (let i = 0; i < 5; i++) aps[i].connect(aps[i + 1]);
   const phFb = c.createGain(); phFb.gain.value = 0.35; aps[5].connect(phFb).connect(aps[0]);
   const ampOut = c.createGain();
-  post.connect(ampOut);
+  post.connect(eq[0]); eq[eq.length - 1].connect(ampOut);
   ampOut.connect(phOut); ampOut.connect(aps[0]); aps[5].connect(phWet).connect(phOut);
   // chorus
   const chOut = c.createGain();
@@ -108,7 +231,11 @@ function makeChain(c, dest, revBus, dlyBus) {
   const dlOut = c.createGain();
   const dl = c.createDelay(2.5); const fb = c.createGain(); const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4000;
   const dlWet = c.createGain(); dlWet.gain.value = 0;
-  chOut.connect(dlOut); chOut.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(dlWet).connect(dlOut);
+  // trémolo : le volume ondule
+  const trem = c.createGain();
+  const tLfo = c.createOscillator(); const tDepth = c.createGain(); tDepth.gain.value = 0; tLfo.connect(tDepth).connect(trem.gain); tLfo.start();
+  chOut.connect(trem);
+  trem.connect(dlOut); trem.connect(dl); dl.connect(lp).connect(fb).connect(dl); lp.connect(dlWet).connect(dlOut);
   // sortie
   const pan = c.createStereoPanner();
   const fader = c.createGain();
@@ -142,6 +269,37 @@ function makeChain(c, dest, revBus, dlyBus) {
     },
     set(t, audible) {
       const f = t.fx;
+      // wah
+      const w = f.wah ?? { on: false, pos: 0.5, auto: 0 };
+      wah.set(w.on);
+      smooth(wBp.frequency, 350 * 2 ** (w.pos * 3.2), c);
+      smooth(wDepth.gain, w.auto > 0.01 ? 300 + w.auto * 900 : 0, c);
+      smooth(wLfo.frequency, 0.5 + (w.auto ?? 0) * 5, c);
+      // whammy
+      const wh = f.whammy ?? { on: false, semi: -12, mix: 0.5 };
+      const whOn = wh.on && !!pitch;
+      pitch?.port.postMessage({ semi: wh.semi });
+      smooth(whDry.gain, whOn ? 1 - wh.mix : 1, c); smooth(whWet.gain, whOn ? wh.mix * 1.1 : 0, c);
+      // fuzz et distortion
+      const fz = f.fuzz ?? { on: false, gain: 0.6, tone: 0.5 };
+      fuzz.set(fz.on);
+      if (fz.gain !== fuzzFor) { fSh.curve = fuzzCurve(fz.gain); fuzzFor = fz.gain; }
+      smooth(fTone.frequency, 1200 + fz.tone * 6000, c);
+      const ds = f.dist ?? { on: false, gain: 0.5, tone: 0.5 };
+      dist.set(ds.on);
+      if (ds.gain !== distFor) { xSh.curve = distCurve(ds.gain); distFor = ds.gain; }
+      smooth(xTone.frequency, 1800 + ds.tone * 7000, c);
+      // noise gate
+      const gt = f.gate ?? { on: false, th: -50 };
+      gateNode?.port.postMessage({ on: gt.on, db: gt.th });
+      // égaliseur
+      const e = f.eq ?? { on: false, g: [0, 0, 0, 0, 0, 0] };
+      eq.forEach((b, i) => smooth(b.gain, e.on ? e.g[i] : 0, c));
+      // trémolo
+      const tr = f.trem ?? { on: false, rate: 0.4, depth: 0.5 };
+      smooth(tLfo.frequency, 1 + tr.rate * 11, c);
+      smooth(tDepth.gain, tr.on ? tr.depth * 0.5 : 0, c);
+      smooth(trem.gain, tr.on ? 1 - tr.depth * 0.5 : 1, c);
       comp.set(f.comp.on); cp.threshold.value = f.comp.th;
       drive.set(f.drive.on);
       if (f.drive.gain !== curveFor) { dSh.curve = driveCurve(f.drive.gain); curveFor = f.drive.gain; }
@@ -181,7 +339,7 @@ function makeChain(c, dest, revBus, dlyBus) {
       if (want && !amp.hasCabIR(want)) { try { amp.setCabIR(want, await loadCab(want)); } catch { /* simulation */ } }
       amp.set(a);
     },
-    dispose() { try { input.disconnect(); mute.disconnect(); chLfo.stop(); phLfo.stop(); } catch { /* déjà fait */ } },
+    dispose() { try { input.disconnect(); mute.disconnect(); chLfo.stop(); phLfo.stop(); wLfo.stop(); tLfo.stop(); } catch { /* déjà fait */ } },
   };
 }
 
@@ -243,12 +401,11 @@ export async function init() {
   if (N) return N;
   const c = ctx();
   let cap = null;
-  try {
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-    await c.audioWorklet.addModule(url);
-    cap = new AudioWorkletNode(c, 'cap', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });
-  } catch { /* pas d'enregistrement possible */ }
-  const b = makeBuses(c, c.destination);
+  if (await addWorklets(c)) {
+    try { cap = new AudioWorkletNode(c, 'cap', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' }); } catch { /* pas d'enregistrement possible */ }
+  }
+  const outMute = c.createGain(); outMute.connect(c.destination); // coupé quand l'accordeur est allumé
+  const b = makeBuses(c, outMute);
   const mAn = c.createAnalyser(); mAn.fftSize = 2048; b.limiter.connect(mAn);
   // entrée guitare : 2 canaux → choix → mono
   const split = c.createChannelSplitter(2);
@@ -257,9 +414,10 @@ export async function init() {
   split.connect(chL, 0); split.connect(chR, 1); chL.connect(mono); chR.connect(mono);
   const trim = c.createGain(); mono.connect(trim);
   const inAn = c.createAnalyser(); inAn.fftSize = 1024; trim.connect(inAn);
+  const tunAn = c.createAnalyser(); tunAn.fftSize = 4096; trim.connect(tunAn);
   if (cap) trim.connect(cap);
   const click = c.createGain(); click.gain.value = 0.6; click.connect(c.destination);
-  N = { ...b, loud: -60, mAn, split, chL, chR, trim, inAn, cap, click, src: null, stream: null, monitorTo: null };
+  N = { ...b, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, inAn, cap, click, src: null, stream: null, monitorTo: null };
   return N;
 }
 
@@ -288,6 +446,15 @@ export function disconnectInput() {
   N.src = null; N.stream = null;
 }
 export const inputOn = () => !!N?.src;
+// accordeur : signal de l'entrée guitare
+const tunBuf = new Float32Array(4096);
+export function tunerInput() {
+  if (!N?.src) return null;
+  N.tunAn.getFloatTimeDomainData(tunBuf);
+  return { buf: tunBuf, sr: ctx().sampleRate };
+}
+// pédale accordeur allumée : la sortie est coupée pendant qu'on accorde
+export function setTunerMute(on) { if (N) N.outMute.gain.setTargetAtTime(on ? 0 : 1, ctx().currentTime, 0.02); }
 export function setInput({ channel, gainDb }) {
   if (!N) return;
   const c = ctx();
@@ -534,6 +701,7 @@ async function render(p, { only = null, raw = false, mastering = true, length } 
     return oc.startRendering();
   }
   const oc = new OfflineAudioContext(2, len, sr);
+  await addWorklets(oc);
   const b = makeBuses(oc, oc.destination);
   try { b.rev.buffer = await loadRev(p.reverb); } catch { b.rev.buffer = synthIR(oc); }
   b.buses(p, false);

@@ -284,14 +284,15 @@ function Meter({ v }) {
   return <div className="vmeter"><span style={{ height: '100%', clipPath: `inset(${100 - h}% 0 0 0)` }} /></div>;
 }
 function Mixer({ p, setTrack, upd, sel, setSel, lv, docked }) {
-  const ins = [['comp', 'Comp'], ['drive', 'Drive'], ['amp', 'Ampli'], ['phaser', 'Phaser'], ['chorus', 'Chorus'], ['delay', 'Delay']];
+  const ins = [['wah', 'Wah'], ['comp', 'Comp'], ['whammy', 'Whammy'], ['fuzz', 'Fuzz'], ['drive', 'Drive'], ['dist', 'Dist'], ['gate', 'Gate'], ['amp', 'Ampli'], ['eq', 'EQ'], ['phaser', 'Phaser'], ['chorus', 'Chorus'], ['trem', 'Trémolo'], ['delay', 'Delay']];
   return (
     <div className={'mixer' + (docked ? ' docked' : '')}>
       {p.tracks.map((t, i) => (
         <div key={t.id} className={'strip' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color }} onClick={() => setSel(t.id)}>
           <div className="strip-ins">
             {ins.map(([k, n]) => {
-              const on = k === 'amp' ? t.fx.amp.model !== 'none' : t.fx[k].on;
+              const on = k === 'amp' ? t.fx.amp.model !== 'none' : t.fx[k]?.on;
+              if (!on && !docked && !['comp', 'drive', 'amp', 'phaser', 'chorus', 'delay'].includes(k)) return null;
               return <span key={k} className={on ? 'on' : ''}>{k === 'amp' && on ? MODELS[t.fx.amp.model].name : n}</span>;
             })}
           </div>
@@ -860,7 +861,7 @@ export default function App() {
                           onClick={() => setTrackRaw(t.id, { show: t.show === null || t.show === undefined ? 'vol' : t.show === 'vol' ? 'pan' : null, autoWrite: null })}>{t.show === 'pan' ? 'Pan' : 'A'}</button>
                         {t.show && <button type="button" id={'write-' + i} className={'b-w' + (t.autoWrite ? ' on' : '')} title="Écrire : enregistre tes mouvements pendant la lecture"
                           onClick={() => setTrackRaw(t.id, { autoWrite: t.autoWrite ? null : t.show })}>W</button>}
-                        <span className="fxbadge" title="Effets actifs">{[t.fx.comp.on && 'C', t.fx.drive.on && 'OD', t.fx.amp.model !== 'none' && MODELS[t.fx.amp.model].name, t.fx.phaser.on && 'Ph', t.fx.chorus.on && 'Ch', t.fx.delay.on && 'Dl'].filter(Boolean).join(' · ')}</span>
+                        <span className="fxbadge" title="Effets actifs">{[t.fx.wah?.on && 'Wah', t.fx.comp.on && 'C', t.fx.whammy?.on && 'Wh', t.fx.fuzz?.on && 'Fz', t.fx.drive.on && 'OD', t.fx.dist?.on && 'Dist', t.fx.gate?.on && 'NG', t.fx.amp.model !== 'none' && MODELS[t.fx.amp.model].name, t.fx.eq?.on && 'EQ', t.fx.phaser.on && 'Ph', t.fx.chorus.on && 'Ch', t.fx.trem?.on && 'Tr', t.fx.delay.on && 'Dl'].filter(Boolean).join(' · ')}</span>
                       </div>
                       <input type="range" className="hvol" min="0" max="1.2" step="0.01" value={t.vol} onChange={(e) => setTrack(t.id, { vol: +e.target.value })} aria-label={'Volume ' + t.name} />
                       <div className="hmeter"><span style={{ width: Math.min(100, Math.max(0, (20 * Math.log10((lv?.tracks[t.id] ?? 0) + 1e-6) + 48) / 48 * 100)) + '%' }} /></div>

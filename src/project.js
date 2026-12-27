@@ -3,7 +3,14 @@ import { ctx } from './engine.js';
 
 export const COLORS = ['#ff5b3a', '#f2b233', '#7bd35a', '#33c7b4', '#3fa2ff', '#8f7bff', '#e05bd6', '#c9c2b8'];
 export const defaultFx = () => ({
+  wah: { on: false, pos: 0.5, auto: 0 },
   comp: { on: false, th: -28 },
+  whammy: { on: false, semi: -12, mix: 0.5 },
+  fuzz: { on: false, gain: 0.6, tone: 0.5 },
+  dist: { on: false, gain: 0.5, tone: 0.5 },
+  gate: { on: false, th: -50 },
+  eq: { on: false, g: [0, 0, 0, 0, 0, 0] },
+  trem: { on: false, rate: 0.4, depth: 0.5 },
   drive: { on: false, gain: 0.3, tone: 0.6 },
   amp: { model: 'blackface', gain: 0.3, bass: 0.5, mid: 0.5, treble: 0.6, presence: 0.5, cab: 'auto' },
   phaser: { on: false, rate: 0.3, mix: 0.6 },
