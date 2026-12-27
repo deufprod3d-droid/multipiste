@@ -3,7 +3,8 @@ name: Mise en ligne
 
 on:
   push:
-    branches: [main]
+    # GitHub Pages n'autorise que la branche claude/multipiste (règle de l'environnement github-pages)
+    branches: [claude/multipiste]
   workflow_dispatch:
 
 permissions:

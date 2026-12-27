@@ -403,9 +403,14 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
+  // le projet garde la boucle en temps (noires) ; le moteur la veut en secondes
+  const forEngine = (q) => { const bt = 60 / q.bpm; const l = q.loop ?? { on: false, a: 0, b: 16 }; return { ...q, loop: { on: l.on, start: l.a * bt, end: l.b * bt } }; };
+  const playP = () => E.play(forEngine(pRef.current));
+  function restartIfPlaying() { if (E.isPlaying() && !E.isRecording()) { E.locate(E.position()); playP(); } }
+  function toggleLoop() { const l = pRef.current.loop ?? { on: false, a: 0, b: 16 }; setP((x) => ({ ...x, loop: { ...l, on: !l.on } })); setTimeout(restartIfPlaying, 0); }
   async function togglePlay() {
     await boot();
-    if (E.isPlaying()) E.stop(); else E.play(pRef.current);
+    if (E.isPlaying()) E.stop(); else playP();
   }
   async function toggleRec() {
     await boot();
@@ -488,6 +493,7 @@ export default function App() {
       else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && clipSel) { e.preventDefault(); duplicateClip(); }
       else if ((e.key === 'x' || e.key === 'X') && clipSel) splitClip();
       else if (e.key === 'c' || e.key === 'C') upd({ click: !pRef.current.click });
+      else if (e.key === 'l' || e.key === 'L') toggleLoop();
       else if (e.key === 'Tab') { e.preventDefault(); setView((v) => (v === 'arrange' ? 'mixer' : 'arrange')); }
     };
     window.addEventListener('keydown', on);
@@ -507,6 +513,7 @@ export default function App() {
   const barAt = (s) => { const b = s / beat; return `${Math.floor(b / p.beats) + 1}.${Math.floor(b % p.beats) + 1}`; };
   const time = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
   const selT = p.tracks.find((t) => t.id === sel);
+  const loop = p.loop ?? { on: false, a: 0, b: 4 * p.beats };
   const snapS = (s) => (p.snap ? Math.round(s / (beat / 2)) * (beat / 2) : s);
 
   // déplacement d'une prise
@@ -554,12 +561,38 @@ export default function App() {
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
   }
 
+  // zone de boucle : créer (glisser dans la bande), déplacer, ou tirer un bord ; calée sur les temps
+  function loopDrag(e, mode = 'new') {
+    e.stopPropagation();
+    const box = lane.current.getBoundingClientRect();
+    const beatAt = (ev) => { const x = Math.max(0, (ev.clientX - box.left) / zoom); return p.snap ? Math.round(x) : Math.round(x * 4) / 4; };
+    const l0 = pRef.current.loop ?? { on: false, a: 0, b: 16 };
+    const b0 = beatAt(e);
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const b = beatAt(ev);
+      let n;
+      if (mode === 'new') n = { a: Math.min(b0, b), b: Math.max(b0, b), on: true };
+      else if (mode === 'a') n = { ...l0, a: Math.min(b, l0.b - 0.25) };
+      else if (mode === 'b') n = { ...l0, b: Math.max(b, l0.a + 0.25) };
+      else { const d = b - b0; const a = Math.max(0, l0.a + d); n = { ...l0, a, b: a + (l0.b - l0.a) }; }
+      setP((x) => ({ ...x, loop: { ...n, on: true } })); // toucher à la zone active la boucle
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up);
+      const l = pRef.current.loop;
+      if (mode === 'new' && l && l.b - l.a < 0.25) setP((x) => ({ ...x, loop: l0 })); // simple clic : rien ne change
+      setTimeout(restartIfPlaying, 0);
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+  }
+
   function seek(e) {
     const r = lane.current.getBoundingClientRect();
     const s = Math.max(0, (e.clientX - r.left) / pxs);
     const was = E.locate(snapS(s));
     setPos(snapS(s));
-    if (was) E.play(pRef.current);
+    if (was) playP();
   }
 
   return (
@@ -589,6 +622,7 @@ export default function App() {
           </div>
         </div>
         <div className="tb-toggles">
+          <button type="button" id="t-loop" className={loop?.on ? 'on' : ''} aria-pressed={!!loop?.on} onClick={toggleLoop} title="Lecture en boucle (L) — glisse dans la règle pour choisir la zone">⟲ Boucle</button>
           <button type="button" id="t-click" className={p.click ? 'on' : ''} aria-pressed={p.click} onClick={() => upd({ click: !p.click })} title="Métronome (C)">♩ Clic</button>
           <button type="button" id="t-count" className={p.countIn ? 'on' : ''} aria-pressed={p.countIn} onClick={() => upd({ countIn: !p.countIn })} title="Une mesure de décompte avant d’enregistrer">1-2-3-4</button>
           <button type="button" className={p.snap ? 'on' : ''} aria-pressed={p.snap} onClick={() => upd({ snap: !p.snap })} title="Caler les prises sur la grille">⌗ Grille</button>
@@ -619,8 +653,17 @@ export default function App() {
                   <div className="ruler-head" style={{ width: HEAD }}>
                     <label className="zoom">Zoom <input type="range" min="12" max="120" value={zoom} onChange={(e) => setZoom(+e.target.value)} /></label>
                   </div>
-                  <div className="ruler-lane" style={{ width }} onPointerDown={seek} ref={lane}>
-                    {Array.from({ length: bars }, (_, b) => <span key={b} style={{ left: b * p.beats * zoom }}>{b + 1}</span>)}
+                  <div className="ruler-col" style={{ width }}>
+                    <div className="loop-zone" onPointerDown={(e) => loopDrag(e)} title="Glisse ici pour choisir la zone de boucle">
+                      {loop && (
+                        <div className={'loop-band' + (loop.on ? ' on' : '')} style={{ left: loop.a * zoom, width: (loop.b - loop.a) * zoom }} onPointerDown={(e) => loopDrag(e, 'move')}>
+                          <i className="lh l" onPointerDown={(e) => loopDrag(e, 'a')} /><i className="lh r" onPointerDown={(e) => loopDrag(e, 'b')} />
+                        </div>
+                      )}
+                    </div>
+                    <div className="ruler-lane" onPointerDown={seek} ref={lane}>
+                      {Array.from({ length: bars }, (_, b) => <span key={b} style={{ left: b * p.beats * zoom }}>{b + 1}</span>)}
+                    </div>
                   </div>
                 </div>
                 {/* pistes */}
@@ -683,13 +726,14 @@ export default function App() {
                     </div>
                   </div>
                 ))}
+                {loop?.on && <div className="loop-shade" style={{ left: HEAD + loop.a * zoom, width: (loop.b - loop.a) * zoom }} />}
                 <div className="playhead" style={{ left: HEAD + pos * pxs }} />
               </div>
             </div>
             {(() => {
               const hit = allClips(p).find(({ c }) => c.id === clipSel);
               if (!hit) return (
-                <footer className="hint">Espace : lecture/stop · R : enregistrer · Début : retour au début · C : métronome · X : couper la prise au curseur · Ctrl+D : dupliquer · Suppr : effacer · Tab : console</footer>
+                <footer className="hint">Espace : lecture/stop · R : enregistrer · L : boucle · Début : retour au début · C : métronome · X : couper la prise au curseur · Ctrl+D : dupliquer · Suppr : effacer · Tab : console</footer>
               );
               const c = hit.c;
               return (
@@ -697,6 +741,7 @@ export default function App() {
                   <b style={{ color: hit.t.color }}>Prise : {hit.t.name}</b>
                   <button type="button" id="clip-split" onClick={() => splitClip()}>✂ Couper au curseur (X)</button>
                   <button type="button" id="clip-dup" onClick={() => duplicateClip()}>⧉ Dupliquer (Ctrl+D)</button>
+                  <button type="button" id="clip-loop" onClick={() => { const bt = 60 / p.bpm; setP((x) => ({ ...x, loop: { on: true, a: Math.round((c.start / bt) * 4) / 4, b: Math.round(((c.start + c.len) / bt) * 4) / 4 } })); setTimeout(restartIfPlaying, 0); }}>⟲ Boucler sur la prise</button>
                   <Knob id="clip-gain" label="Volume prise" size={32} cap={CAP.vol} value={20 * Math.log10(c.gain ?? 1)} min={-24} max={12} step={0.5} def={0} fmt={(v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB'} onChange={(v) => updClip(c.id, { gain: 10 ** (v / 20) })} />
                   <Knob label="Fondu entrée" size={32} cap={CAP.time} value={c.fin || 0} max={Math.min(5, c.len)} step={0.01} def={0} fmt={(v) => v.toFixed(2) + ' s'} onChange={(v) => updClip(c.id, { fin: v })} />
                   <Knob label="Fondu sortie" size={32} cap={CAP.time} value={c.fout || 0} max={Math.min(5, c.len)} step={0.01} def={0} fmt={(v) => v.toFixed(2) + ' s'} onChange={(v) => updClip(c.id, { fout: v })} />

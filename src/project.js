@@ -13,7 +13,7 @@ export const defaultFx = () => ({
   dsend: 0,
 });
 export const newTrack = (i) => ({ id: 't' + (i + 1) + '-' + Date.now().toString(36), name: 'Guitare ' + (i + 1), color: COLORS[i % 8], vol: 0.8, pan: 0, mute: false, solo: false, arm: i === 0, clips: [], fx: defaultFx(), auto: { vol: [], pan: [] }, autoRead: true, autoWrite: null, show: null });
-export const newProject = () => ({ name: 'Mon morceau', bpm: 100, beats: 4, click: true, countIn: true, monitor: true, snap: true, master: 0.9, reverb: 'hall-bal', buses: { rev: { ret: 1, mute: false }, dly: { div: 0.75, fb: 0.35, ret: 0.8, mute: false } }, mastering: { on: false, low: 1, mid: 0, high: 1.5, comp: 0.3, gain: 3, ceiling: -1, preset: 'off' }, tracks: Array.from({ length: 8 }, (_, i) => newTrack(i)) });
+export const newProject = () => ({ name: 'Mon morceau', bpm: 100, beats: 4, click: true, countIn: true, monitor: true, snap: true, master: 0.9, reverb: 'hall-bal', loop: { on: false, a: 0, b: 16 }, buses: { rev: { ret: 1, mute: false }, dly: { div: 0.75, fb: 0.35, ret: 0.8, mute: false } }, mastering: { on: false, low: 1, mid: 0, high: 1.5, comp: 0.3, gain: 3, ceiling: -1, preset: 'off' }, tracks: Array.from({ length: 8 }, (_, i) => newTrack(i)) });
 
 // ---------- IndexedDB ----------
 let dbp = null;

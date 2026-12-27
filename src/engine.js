@@ -350,9 +350,10 @@ function crossfades(clips) {
   return xf;
 }
 // programme une prise : source → volume de la prise (avec fondus) → piste
-function schedClip(c, input, cl, xf, t0, pos0, out) {
+// endPos : la lecture s'arrête là (fin de la boucle)
+function schedClip(c, input, cl, xf, t0, pos0, out, endPos = Infinity) {
   const len = cl.len;
-  if (!cl.buffer || cl.start + len <= pos0) return;
+  if (!cl.buffer || cl.start + len <= pos0 || cl.start >= endPos) return;
   const local = Math.max(0, pos0 - cl.start);
   const when = t0 + Math.max(0, cl.start - pos0);
   const s = c.createBufferSource(); s.buffer = cl.buffer;
@@ -363,8 +364,8 @@ function schedClip(c, input, cl, xf, t0, pos0, out) {
   g.gain.setValueAtTime(env(local), when);
   [fin, len - fout, len].filter((x) => x > local).sort((a, b) => a - b)
     .forEach((x) => g.gain.linearRampToValueAtTime(env(x), t0 + (cl.start + x - pos0)));
-  s.start(when, (cl.offset || 0) + local, len - local);
-  out?.push(s);
+  s.start(when, (cl.offset || 0) + local, Math.min(len - local, endPos - Math.max(cl.start, pos0)));
+  if (out) { out.push(s); s.onended = () => { const i = out.indexOf(s); if (i >= 0) out.splice(i, 1); }; }
 }
 
 // ---------- Pistes ----------
@@ -399,7 +400,11 @@ export function syncProject(p) {
 const T = { playing: false, rec: null, t0: 0, pos0: 0, srcs: [], timer: 0, nextBeat: 0, bpm: 120, beats: 4, click: true, end: Infinity };
 export const isPlaying = () => T.playing;
 export const isRecording = () => !!T.rec;
-export function position() { return T.playing ? T.pos0 + (ctx().currentTime - T.t0) : T.pos0; }
+export function position() {
+  if (!T.playing) return T.pos0;
+  const x = T.pos0 + (ctx().currentTime - T.t0);
+  return T.loop && x < T.loop.start ? T.loop.start : x;
+}
 export function locate(s) { const was = T.playing; if (was) stopSources(); T.pos0 = Math.max(0, s); return was; }
 
 function tick(t, accent) {
@@ -412,17 +417,29 @@ function tick(t, accent) {
 function scheduler() {
   const c = ctx();
   const beat = 60 / T.bpm;
+  // boucle : programme le tour suivant juste avant la fin de la zone
+  if (T.loop && !T.next) {
+    const tEnd = T.t0 + (T.loop.end - T.pos0);
+    if (tEnd - c.currentTime < 0.25) { schedulePass(c, tEnd, T.loop.start, T.loop.end); T.next = { t0: tEnd, pos0: T.loop.start }; }
+  }
   while (true) {
     const at = T.t0 + (T.nextBeat * beat - T.pos0);
     if (at > c.currentTime + 0.12) break;
+    if (T.loop && T.nextBeat * beat >= T.loop.end - 1e-6) break; // pas de clic après la fin de la boucle
     if (at >= c.currentTime - 0.01 && (T.click || T.nextBeat < 0 || T.forceClick)) tick(at, ((T.nextBeat % T.beats) + T.beats) % T.beats === 0);
     T.nextBeat++;
+  }
+  // bascule sur le tour suivant (les clics du tour en cours sont déjà programmés)
+  if (T.next && c.currentTime >= T.next.t0 - 0.1) {
+    T.t0 = T.next.t0; T.pos0 = T.next.pos0; T.next = null;
+    T.nextBeat = Math.ceil(T.pos0 / beat - 1e-6);
   }
   if (T.playing && position() > T.end) stop();
 }
 function stopSources() {
   for (const s of T.srcs) { try { s.stop(); } catch { /* déjà fini */ } }
   T.srcs = [];
+  T.loop = null; T.next = null;
   for (const t of T.tracks ?? []) chains.get(t.id)?.release(t);
   clearInterval(T.timer);
   T.pos0 = position();
@@ -430,6 +447,17 @@ function stopSources() {
 }
 
 // lance la lecture ; countIn = nombre de mesures de décompte (enregistrement)
+// programme toutes les pistes à partir de pos0 (temps du morceau) au temps audio t0
+function schedulePass(c, t0, pos0, endPos, now = t0) {
+  for (const t of T.tracks) {
+    const ch = chains.get(t.id);
+    if (!ch) continue;
+    ch.automate(t, t0, pos0, now);
+    const xf = crossfades(t.clips);
+    for (const cl of t.clips) schedClip(c, ch.input, cl, xf.get(cl.id), t0, pos0, T.srcs, endPos);
+  }
+}
+
 export function play(p, { countIn = 0 } = {}) {
   if (!N) return;
   const c = ctx();
@@ -440,12 +468,11 @@ export function play(p, { countIn = 0 } = {}) {
   const pre = countIn * p.beats * beat;
   T.t0 = c.currentTime + 0.08 + pre;
   T.tracks = p.tracks;
-  for (const t of p.tracks) {
-    const ch = chains.get(t.id);
-    ch.automate(t, T.t0, T.pos0, c.currentTime);
-    const xf = crossfades(t.clips);
-    for (const cl of t.clips) schedClip(c, ch.input, cl, xf.get(cl.id), T.t0, T.pos0, T.srcs);
-  }
+  T.next = null;
+  // boucle active seulement en lecture, si le curseur est avant la fin de la zone
+  const lp = p.loop;
+  T.loop = !countIn && !T.recArm && lp?.on && lp.end - lp.start > 0.2 && T.pos0 < lp.end ? { start: lp.start, end: lp.end } : null;
+  schedulePass(c, T.t0, T.pos0, T.loop ? T.loop.end : Infinity, c.currentTime);
   // premier temps à cliquer (décompte compris)
   T.nextBeat = Math.ceil(T.pos0 / beat - 1e-6) - countIn * p.beats;
   T.forceClick = false;
@@ -459,7 +486,9 @@ export function record(p, onDone) {
   if (!N?.cap || !N.src) return false;
   const armed = p.tracks.find((t) => t.arm);
   if (!armed) return false;
+  T.recArm = true;
   play(p, { countIn: p.countIn ? 1 : 0 });
+  T.recArm = false;
   const c = ctx();
   T.rec = { track: armed.id, start: T.pos0, onDone, sr: c.sampleRate };
   N.cap.port.onmessage = (e) => {

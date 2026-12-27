@@ -265,3 +265,15 @@ input[type=text], input[type=number] { background: #0e0f11; border: 1px solid va
 .strip-btns button { width: 22px; height: 20px; font-size: 10px; }
 .strip-name { font-size: 10.5px; padding: 4px 1px; letter-spacing: -.02em; }
 .bus-ctl select { font-size: 10px; padding: 2px; }
+
+/* boucle */
+.ruler, .ruler-head { height: 42px; }
+.ruler-col { display: flex; flex-direction: column; }
+.loop-zone { position: relative; height: 14px; background: #1a1c20; border-bottom: 1px solid #000; cursor: crosshair; }
+.loop-band { position: absolute; top: 1px; bottom: 1px; background: #5a5f69; border-radius: 3px; cursor: grab; }
+.loop-band.on { background: linear-gradient(#5fb0ff, #2f7fd6); box-shadow: 0 0 8px #3fa2ff88; }
+.loop-band .lh { position: absolute; top: -1px; bottom: -1px; width: 8px; cursor: ew-resize; background: #ffffff55; border-radius: 3px; }
+.loop-band .lh.l { left: -2px; } .loop-band .lh.r { right: -2px; }
+.ruler-lane { height: 28px; }
+.loop-shade { position: absolute; top: 42px; bottom: 0; background: #3fa2ff14; border-left: 1px solid #3fa2ff88; border-right: 1px solid #3fa2ff88; pointer-events: none; z-index: 1; }
+#t-loop.on { background: #12304f; border-color: #3fa2ff; color: #cfe6ff; }
