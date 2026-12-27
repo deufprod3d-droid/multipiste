@@ -4,6 +4,7 @@ import { MODELS, IRS, IR_SETS, IR_CREDIT, CABS, cabKey } from './fx/amps.js';
 import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
 import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject, listSongs, deleteSong, freshProject, projectToFile, projectFromFile } from './project.js';
 import Knob, { ten, pct, CAP } from './Knob.jsx';
+import FxBoard from './FxBoard.jsx';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
 const ROW = 76;     // hauteur d'une piste (64 quand la console est en bas)
@@ -628,7 +629,7 @@ export default function App() {
       else if ((e.key === 'x' || e.key === 'X') && clipSel) splitClip();
       else if (e.key === 'c' || e.key === 'C') upd({ click: !pRef.current.click });
       else if (e.key === 'l' || e.key === 'L') toggleLoop();
-      else if (e.key === 'Tab') { e.preventDefault(); setView((v) => (v === 'arrange' ? 'mixer' : 'arrange')); }
+      else if (e.key === 'Tab') { e.preventDefault(); setView((v) => (v === 'arrange' ? 'mixer' : v === 'mixer' ? 'fx' : 'arrange')); }
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
@@ -804,6 +805,7 @@ export default function App() {
           <div className="seg" role="group" aria-label="Vue">
             <button type="button" id="v-arrange" aria-pressed={view === 'arrange'} onClick={() => setView('arrange')}>Arrangement</button>
             <button type="button" id="v-mixer" aria-pressed={view === 'mixer'} onClick={() => setView('mixer')}>Console</button>
+            <button type="button" id="v-fx" aria-pressed={view === 'fx'} onClick={() => setView('fx')} title="Ampli et pédalier de la piste choisie (double-clic sur une piste)">Effets</button>
             {view === 'arrange' && <button type="button" id="b-dock" aria-pressed={dock} onClick={() => setDock(!dock)} title="Afficher la console sous les pistes">▤ Console en bas</button>}
           </div>
           <button type="button" id="audio-setup" className={E.inputOn() ? 'in-ok' : 'in-off'} onClick={async () => { await boot(); setSetup(true); }}>
@@ -847,7 +849,7 @@ export default function App() {
                 {/* pistes */}
                 {p.tracks.map((t, i) => (
                   <div key={t.id} className={'track' + (sel === t.id ? ' sel' : '')} style={{ '--c': t.color, height: rowH }}>
-                    <div className="thead" style={{ width: HEAD }} onPointerDown={() => setSel(t.id)}>
+                    <div className="thead" style={{ width: HEAD }} onPointerDown={() => setSel(t.id)} onDoubleClick={(e) => { if (!e.target.closest('input, button')) setView('fx'); }} title="Double-clic : ampli et pédalier de la piste">
                       <span className="tnum">{i + 1}</span>
                       <input type="text" className="tname" value={t.name} onChange={(e) => setTrack(t.id, { name: e.target.value })} aria-label={'Nom de la piste ' + (i + 1)} />
                       <div className="tbtns">
@@ -946,6 +948,8 @@ export default function App() {
               </div>
             )}
           </section>
+        ) : view === 'fx' ? (
+          <FxBoard t={selT} setT={(o) => setTrack(sel, o)} p={p} lv={lv} snaps={p.snaps ?? Array(8).fill(null)} setSnaps={(x) => upd({ snaps: x })} />
         ) : (
           <section className="mixer-wrap">
             <Mixer p={p} setTrack={setTrack} upd={upd} sel={sel} setSel={setSel} lv={lv} />
