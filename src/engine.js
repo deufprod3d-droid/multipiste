@@ -511,42 +511,80 @@ export function stop() {
 }
 
 // ---------- Export du mixage en WAV ----------
-export async function exportMix(p) {
-  const sr = ctx().sampleRate;
+// fin du morceau (dernière prise)
+export function songEnd(p) {
   let end = 0;
   for (const t of p.tracks) for (const cl of t.clips) if (cl.buffer) end = Math.max(end, cl.start + cl.len);
+  return end;
+}
+
+// rendu hors ligne : tout le mixage, ou une seule piste (only) ; raw = son brut sans effet ni mastering
+async function render(p, { only = null, raw = false, mastering = true, length } = {}) {
+  const sr = ctx().sampleRate;
+  const end = songEnd(p);
   if (!end) return null;
-  const tail = 3;
-  const oc = new OfflineAudioContext(2, Math.ceil((end + tail) * sr), sr);
+  const len = length ?? Math.ceil((end + 3) * sr);
+  if (raw) {
+    // son brut : les prises avec leur volume et leurs fondus, en mono
+    const oc = new OfflineAudioContext(1, len, sr);
+    const sum = oc.createGain(); sum.connect(oc.destination);
+    const t = p.tracks.find((x) => x.id === only);
+    const xf = crossfades(t.clips);
+    for (const cl of t.clips) schedClip(oc, sum, cl, xf.get(cl.id), 0, 0, null);
+    return oc.startRendering();
+  }
+  const oc = new OfflineAudioContext(2, len, sr);
   const b = makeBuses(oc, oc.destination);
   try { b.rev.buffer = await loadRev(p.reverb); } catch { b.rev.buffer = synthIR(oc); }
   b.buses(p, false);
   b.master.gain.value = p.master;
-  b.mastering(p.mastering, false);
+  b.mastering(mastering ? p.mastering : { on: false }, false);
   const solo = p.tracks.some((t) => t.solo);
   for (const t of p.tracks) {
     if (!t.clips.length) continue;
+    if (only && t.id !== only) continue;
     const ch = makeChain(oc, b.master, b.revIn, b.dlyIn);
     await ch.ready(t);
-    ch.set(t, solo ? t.solo : !t.mute);
+    ch.set(t, only ? true : solo ? t.solo : !t.mute);
     ch.automate(t, 0, 0, 0);
     const xf = crossfades(t.clips);
     for (const cl of t.clips) schedClip(oc, ch.input, cl, xf.get(cl.id), 0, 0, null);
   }
-  const out = await oc.startRendering();
-  return wav(out);
+  return oc.startRendering();
 }
 
-function wav(buf) {
-  const n = buf.length; const chs = buf.numberOfChannels; const sr = buf.sampleRate;
-  const dv = new DataView(new ArrayBuffer(44 + n * chs * 2));
+export async function exportMix(p) {
+  const out = await render(p);
+  return out && wav(out);
+}
+
+// une piste séparée, en WAV 24 bits, même longueur pour toutes
+export async function exportStem(p, trackId, raw) {
+  const len = Math.ceil((songEnd(p) + (raw ? 0 : 3)) * ctx().sampleRate);
+  const out = await render(p, { only: trackId, raw, mastering: false, length: len });
+  return out && wav(out, 24);
+}
+
+// WAV PCM 16 ou 24 bits
+function wav(buf, bits = 16) {
+  const n = buf.length; const chs = buf.numberOfChannels; const sr = buf.sampleRate; const by = bits / 8;
+  const size = n * chs * by;
+  const dv = new DataView(new ArrayBuffer(44 + size));
   const w = (o, s) => [...s].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
-  w(0, 'RIFF'); dv.setUint32(4, 36 + n * chs * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  w(0, 'RIFF'); dv.setUint32(4, 36 + size, true); w(8, 'WAVE'); w(12, 'fmt ');
   dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, chs, true); dv.setUint32(24, sr, true);
-  dv.setUint32(28, sr * chs * 2, true); dv.setUint16(32, chs * 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, n * chs * 2, true);
+  dv.setUint32(28, sr * chs * by, true); dv.setUint16(32, chs * by, true); dv.setUint16(34, bits, true); w(36, 'data'); dv.setUint32(40, size, true);
   const data = [...Array(chs)].map((_, i) => buf.getChannelData(i));
   let o = 44;
-  for (let i = 0; i < n; i++) for (let ch = 0; ch < chs; ch++) { const v = Math.max(-1, Math.min(1, data[ch][i])); dv.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); o += 2; }
+  for (let i = 0; i < n; i++) {
+    for (let ch = 0; ch < chs; ch++) {
+      const v = Math.max(-1, Math.min(1, data[ch][i]));
+      if (bits === 16) { dv.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); o += 2; } else {
+        const x = Math.round(v < 0 ? v * 0x800000 : v * 0x7fffff);
+        dv.setUint8(o, x & 255); dv.setUint8(o + 1, (x >> 8) & 255); dv.setUint8(o + 2, (x >> 16) & 255); o += 3;
+      }
+    }
+  }
   return new Blob([dv], { type: 'audio/wav' });
 }
 

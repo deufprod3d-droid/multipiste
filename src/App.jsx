@@ -521,6 +521,36 @@ export default function App() {
       setMsg('✓ Projet enregistré dans le fichier « ' + name + ' ».');
     } catch (e) { if (e.name !== 'AbortError') setMsg('Enregistrement impossible (' + (e.message || e.name) + ').'); }
   }
+  // ---------- Pistes séparées : un WAV par piste, rangés dans un dossier du PC ----------
+  const [stems, setStems] = useState(null); // { raw, project, mix, busy, done }
+  const safe = (x) => (x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\- ]+/g, '').trim();
+  async function exportStems() {
+    const q = pRef.current;
+    const opt = stems;
+    const list = q.tracks.map((t, i) => ({ t, i })).filter(({ t }) => t.clips.length);
+    if (!list.length) { setMsg('Rien à exporter : enregistre d’abord une piste.'); setStems(null); return; }
+    let dir = null;
+    if (window.showDirectoryPicker) {
+      try { dir = await window.showDirectoryPicker({ id: 'multipiste', mode: 'readwrite', startIn: 'documents' }); } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const song = safe(q.name) || 'morceau';
+    const write = async (name, blob) => {
+      if (dir) { const h = await dir.getFileHandle(name, { create: true }); const w = await h.createWritable(); await w.write(blob); await w.close(); }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); await new Promise((r) => setTimeout(r, 600)); URL.revokeObjectURL(a.href); }
+    };
+    try {
+      let n = 0;
+      for (const { t, i } of list) {
+        setStems({ ...opt, busy: `Piste ${i + 1} / ${q.tracks.length} : ${t.name}…` });
+        const blob = await E.exportStem(q, t.id, opt.raw);
+        await write(`${song} - ${String(i + 1).padStart(2, '0')} ${safe(t.name) || 'Piste'}${opt.raw ? ' (brut)' : ''}.wav`, blob); n++;
+      }
+      if (opt.mix) { setStems({ ...opt, busy: 'Mixage complet…' }); await write(`${song} - Mixage.wav`, await E.exportMix(q)); n++; }
+      if (opt.project) { await write(`${song}.multipiste`, projectToFile(q)); n++; }
+      setStems({ ...opt, busy: null, done: `✓ ${n} fichier${n > 1 ? 's' : ''} ${dir ? 'rangé' + (n > 1 ? 's' : '') + ' dans le dossier « ' + dir.name + ' »' : 'dans tes Téléchargements'}.` });
+    } catch (e) { setStems({ ...opt, busy: null, done: 'Export interrompu (' + (e.message || e.name) + ').' }); }
+  }
+
   async function openFile(f) {
     if (!f) return;
     try {
@@ -688,7 +718,8 @@ export default function App() {
             <i className="dot" /> {E.inputOn() ? 'Guitare branchée' : 'Réglages audio'}
           </button>
           <button type="button" id="b-master" className={p.mastering.on ? 'on' : ''} onClick={() => setView('mixer')} title="Mastering (dans la console)">Mastering</button>
-          <button type="button" id="export" onClick={exportWav}>⤓ Exporter</button>
+          <button type="button" id="export" onClick={exportWav} title="Le mixage complet en un fichier WAV">⤓ Exporter</button>
+          <button type="button" id="export-stems" onClick={async () => { await boot(); setStems({ raw: false, project: true, mix: true }); }} title="Un fichier WAV par piste, rangés dans un dossier de ton PC">⤓ Pistes</button>
           <button type="button" id="b-songs" onClick={showSongs} title="Mes morceaux : ouvrir, créer, enregistrer">📁 Morceaux</button>
           <button type="button" id="b-save" onClick={saveFile} title="Enregistrer le projet dans un fichier (Ctrl+S)">💾</button>
           <input ref={fileIn} type="file" accept=".multipiste" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -812,6 +843,26 @@ export default function App() {
         )}
       </div>
       <footer className="credits">{IR_CREDIT} · {REV_CREDIT}</footer>
+      {stems && (
+        <div className="modal" role="dialog" aria-label="Exporter les pistes" onKeyDown={(e) => e.stopPropagation()}>
+          <div className="modal-box">
+            <div className="row between"><h2>Exporter les pistes</h2>{!stems.busy && <button type="button" onClick={() => setStems(null)} aria-label="Fermer">✕</button>}</div>
+            <p className="muted">Un fichier WAV (24 bits) par piste enregistrée, tous de la même longueur et calés depuis le début : il suffit de les poser au début d’un autre logiciel pour qu’ils tombent juste.</p>
+            <div className="seg" role="group" aria-label="Son des pistes">
+              <button type="button" id="stems-fx" aria-pressed={!stems.raw} onClick={() => setStems({ ...stems, raw: false, done: null })}>Avec les effets</button>
+              <button type="button" id="stems-raw" aria-pressed={stems.raw} onClick={() => setStems({ ...stems, raw: true, done: null })}>Son brut (sans effet)</button>
+            </div>
+            <p className="muted small">{stems.raw ? 'Le son direct de ta guitare, comme il est arrivé dans la carte son : idéal pour remixer ailleurs avec d’autres amplis.' : 'Chaque piste avec son ampli, ses effets, son volume, son panoramique, son automation et sa part de réverb et de delay (sans le mastering).'}</p>
+            <label className="toggle"><input type="checkbox" checked={stems.mix} onChange={(e) => setStems({ ...stems, mix: e.target.checked })} /> Ajouter le mixage complet (avec mastering)</label>
+            <label className="toggle"><input type="checkbox" checked={stems.project} onChange={(e) => setStems({ ...stems, project: e.target.checked })} /> Ajouter le fichier du projet (.multipiste)</label>
+            {stems.busy ? <p className="good">⏳ {stems.busy}</p> : (
+              <button type="button" id="stems-go" className="primary" onClick={exportStems}>📁 Choisir le dossier et exporter</button>
+            )}
+            {stems.done && <p className={stems.done.startsWith('✓') ? 'good' : 'warn'}>{stems.done}</p>}
+            <p className="muted small">Astuce : dans la fenêtre qui s’ouvre, crée un dossier pour le morceau (bouton « Nouveau dossier »), puis clique sur « Sélectionner le dossier ». Le navigateur te demandera d’autoriser l’enregistrement : accepte.</p>
+          </div>
+        </div>
+      )}
       {songs && (
         <div className="modal" role="dialog" aria-label="Mes morceaux" onKeyDown={(e) => e.stopPropagation()}>
           <div className="modal-box songs">
