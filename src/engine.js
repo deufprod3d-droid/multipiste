@@ -725,9 +725,39 @@ async function render(p, { only = null, raw = false, mastering = true, length } 
   return oc.startRendering();
 }
 
-export async function exportMix(p) {
+// mixage complet en WAV ou en MP3 (onProgress : 0 → 1 pendant l'encodage MP3)
+export async function exportMix(p, { format = 'wav', kbps = 192, onProgress } = {}) {
   const out = await render(p);
-  return out && wav(out);
+  if (!out) return null;
+  return format === 'mp3' ? mp3(out, kbps, onProgress) : wav(out);
+}
+
+// encodage MP3 (encodeur LAME), par petits morceaux pour ne pas bloquer l'écran
+async function mp3(buf, kbps, onProgress) {
+  const { Mp3Encoder } = await import('@breezystack/lamejs');
+  let b = buf;
+  if (![32000, 44100, 48000].includes(b.sampleRate)) {
+    // le MP3 n'accepte pas toutes les fréquences : on repasse en 48 kHz
+    const oc = new OfflineAudioContext(2, Math.ceil(b.duration * 48000), 48000);
+    const s = oc.createBufferSource(); s.buffer = b; s.connect(oc.destination); s.start();
+    b = await oc.startRendering();
+  }
+  const enc = new Mp3Encoder(2, b.sampleRate, kbps);
+  const L = b.getChannelData(0); const R = b.numberOfChannels > 1 ? b.getChannelData(1) : L;
+  const n = 1152; const l16 = new Int16Array(n); const r16 = new Int16Array(n);
+  const to16 = (v) => { const x = Math.max(-1, Math.min(1, v)); return x < 0 ? x * 0x8000 : x * 0x7fff; };
+  const parts = [];
+  for (let i = 0, k = 0; i < L.length; i += n, k++) {
+    const m = Math.min(n, L.length - i);
+    for (let j = 0; j < m; j++) { l16[j] = to16(L[i + j]); r16[j] = to16(R[i + j]); }
+    const d = enc.encodeBuffer(l16.subarray(0, m), r16.subarray(0, m));
+    if (d.length) parts.push(new Uint8Array(d));
+    if (k % 300 === 0) { onProgress?.(i / L.length); await new Promise((r) => setTimeout(r, 0)); }
+  }
+  const end = enc.flush();
+  if (end.length) parts.push(new Uint8Array(end));
+  onProgress?.(1);
+  return new Blob(parts, { type: 'audio/mpeg' });
 }
 
 // une piste séparée, en WAV 24 bits, même longueur pour toutes

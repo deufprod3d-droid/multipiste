@@ -442,17 +442,22 @@ export default function App() {
     });
   }
   function toStart() { E.locate(0); setPos(0); }
-  async function exportWav() {
-    await boot();
-    setMsg('Mixage en cours…');
-    const blob = await E.exportMix(pRef.current);
-    if (!blob) { setMsg('Rien à exporter : enregistre d’abord une piste.'); return; }
+  // ---------- Export du mixage : WAV ou MP3 ----------
+  const [exp, setExp] = useState(null); // fenêtre d'export ouverte
+  const [expFmt, setExpFmt] = useState(() => { try { return JSON.parse(localStorage.getItem('mp-export')) ?? { format: 'wav', kbps: 320 }; } catch { return { format: 'wav', kbps: 320 }; } });
+  useEffect(() => { localStorage.setItem('mp-export', JSON.stringify(expFmt)); }, [expFmt]);
+  async function exportWav() { await boot(); setExp({ busy: null }); }
+  async function doExport() {
+    const { format, kbps } = expFmt;
+    setExp({ busy: 'Mixage en cours…' });
+    const blob = await E.exportMix(pRef.current, { format, kbps, onProgress: (x) => setExp({ busy: 'Encodage MP3… ' + Math.round(x * 100) + ' %' }) });
+    if (!blob) { setExp(null); setMsg('Rien à exporter : enregistre d’abord une piste.'); return; }
+    const name = ((pRef.current.name || 'mixage').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\- ]+/g, '').trim() || 'mixage') + (format === 'mp3' ? '.mp3' : '.wav');
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = ((pRef.current.name || 'mixage').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\- ]+/g, '').trim() || 'mixage') + '.wav';
-    a.click();
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    setMsg('✓ Mixage téléchargé (fichier WAV).');
+    setExp(null);
+    setMsg(`✓ Mixage téléchargé : « ${name} » (${(blob.size / 1048576).toFixed(1)} Mo), dans tes Téléchargements.`);
   }
   const allClips = (q) => q.tracks.flatMap((t) => t.clips.map((c) => ({ t, c })));
   function deleteClip(id) {
@@ -968,6 +973,29 @@ export default function App() {
       </div>
       <footer className="credits">{IR_CREDIT} · {REV_CREDIT}</footer>
       {band && <div className="selband" style={{ left: band.l, top: band.t, width: band.r - band.l, height: band.b - band.t }} />}
+      {exp && (
+        <div className="modal" role="dialog" aria-label="Exporter le mixage" onKeyDown={(e) => e.stopPropagation()}>
+          <div className="modal-box">
+            <div className="row between"><h2>Exporter le mixage</h2>{!exp.busy && <button type="button" onClick={() => setExp(null)} aria-label="Fermer">✕</button>}</div>
+            <p className="muted">Tout le morceau mixé, avec les effets et le mastering, en un seul fichier.</p>
+            <div className="seg" role="group" aria-label="Format">
+              <button type="button" id="fmt-wav" aria-pressed={expFmt.format === 'wav'} onClick={() => setExpFmt({ ...expFmt, format: 'wav' })}>WAV</button>
+              <button type="button" id="fmt-mp3" aria-pressed={expFmt.format === 'mp3'} onClick={() => setExpFmt({ ...expFmt, format: 'mp3' })}>MP3</button>
+            </div>
+            {expFmt.format === 'mp3' ? (
+              <>
+                <div className="seg" role="group" aria-label="Qualité MP3">
+                  {[[192, '192 kbps (léger)'], [256, '256 kbps'], [320, '320 kbps (meilleur)']].map(([k, n]) => (
+                    <button type="button" key={k} id={'kbps-' + k} aria-pressed={expFmt.kbps === k} onClick={() => setExpFmt({ ...expFmt, kbps: k })}>{n}</button>
+                  ))}
+                </div>
+                <p className="muted small">MP3 : fichier environ 5 à 7 fois plus léger, parfait pour l’envoyer par message ou l’écouter sur ton téléphone. Il perd un tout petit peu de qualité.</p>
+              </>
+            ) : <p className="muted small">WAV : la qualité maximale, sans perte — idéal pour garder ou retravailler. Fichier plus lourd (environ 10 Mo par minute).</p>}
+            {exp.busy ? <p className="good">⏳ {exp.busy}</p> : <button type="button" id="exp-go" className="primary" onClick={doExport}>⤓ Exporter en {expFmt.format.toUpperCase()}</button>}
+          </div>
+        </div>
+      )}
       {stems && (
         <div className="modal" role="dialog" aria-label="Exporter les pistes" onKeyDown={(e) => e.stopPropagation()}>
           <div className="modal-box">
