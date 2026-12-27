@@ -5,6 +5,7 @@ import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
 import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject, listSongs, deleteSong, freshProject, projectToFile, projectFromFile } from './project.js';
 import Knob, { ten, pct, CAP } from './Knob.jsx';
 import FxBoard, { FxColumn } from './FxBoard.jsx';
+import Manual from './Manual.jsx';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
 const ROW = 76;     // hauteur d'une piste (64 quand la console est en bas)
@@ -631,6 +632,7 @@ export default function App() {
   useEffect(() => {
     const on = (e) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveFile(); return; }
+      if (e.key === 'F1') { e.preventDefault(); setView((v) => (v === 'help' ? 'arrange' : 'help')); return; }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); fileIn.current?.click(); return; }
       if (e.target.closest('input, select, textarea, [role=slider]') && e.key !== ' ') return;
       if (e.target.closest('input[type=text], select, textarea')) return;
@@ -822,6 +824,7 @@ export default function App() {
           <div className="seg" role="group" aria-label="Vue">
             <button type="button" id="v-arrange" aria-pressed={view === 'arrange'} onClick={() => setView('arrange')}>Arrangement</button>
             <button type="button" id="v-mixer" aria-pressed={view === 'mixer'} onClick={() => setView('mixer')}>Console</button>
+            <button type="button" id="v-help" aria-pressed={view === 'help'} onClick={() => setView(view === 'help' ? 'arrange' : 'help')} title="Mode d’emploi (F1)">📖 Mode d’emploi</button>
             <button type="button" id="v-fx" aria-pressed={view === 'fx'} onClick={() => setView('fx')} title="Ampli et pédalier de la piste choisie (double-clic sur une piste)">Effets</button>
             {view === 'arrange' && <button type="button" id="b-dock" aria-pressed={dock} onClick={() => setDock(!dock)} title="Afficher la console sous les pistes">▤ Console en bas</button>}
           </div>
@@ -839,9 +842,9 @@ export default function App() {
       </header>
       {msg && <div className="msg" role="status">{msg} <button type="button" onClick={() => setMsg('')} aria-label="Fermer">✕</button></div>}
 
-      <div className="body">
-        <FxColumn t={selT} p={p} upd={upd} setT={(o) => setTrack(sel, o)} />
-        {view === 'arrange' ? (
+      <div className={'body' + (view === 'help' ? ' full' : '')}>
+        {view === 'help' ? <Manual /> : <FxColumn t={selT} p={p} upd={upd} setT={(o) => setTrack(sel, o)} />}
+        {view === 'help' ? null : view === 'arrange' ? (
           <section className={'arrange' + (dock ? ' with-dock' : '')}>
             <div className="arr-scroll">
               <div className="arr-inner" style={{ width: HEAD + width }}>
