@@ -526,3 +526,8 @@ input[type=text], input[type=number] { background: #0e0f11; border: 1px solid va
 .board .cable { width: 32px; }
 .board .pd .knob { width: 48px; }
 .board .pd-name b { font-size: 19px; }
+.kind-pick { display: grid; gap: 3px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: #9a9ea6; margin: 0 0 6px; }
+.kind-pick select { text-transform: none; letter-spacing: 0; font-size: 13px; width: 100%; }
+.kind-help { font-size: 11px; color: #b9bdc4; margin: 0 0 8px; line-height: 1.35; }
+.st-badge { margin-left: auto; font-style: normal; font-size: 9px; padding: 1px 5px; border-radius: 3px; background: #24418a; color: #d6e2ff; letter-spacing: .1em; }
+.st-mini { font-size: 9px; font-weight: 800; padding: 1px 4px; border-radius: 3px; background: #24418a; color: #d6e2ff; flex: none; }

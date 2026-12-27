@@ -19,6 +19,14 @@ export const defaultFx = () => ({
   reverb: 0.15,
   dsend: 0,
 });
+// types de piste : guitare (mono, ampli) ; batterie électronique et ligne stéréo (sans ampli)
+export function trackKind(t, kind) {
+  const f = defaultFx();
+  if (kind === 'guitar') return { ...t, kind, stereo: false, fx: { ...t.fx, amp: { ...t.fx.amp, model: t.fx.amp.model === 'none' ? 'blackface' : t.fx.amp.model } } };
+  if (kind === 'drums') return { ...t, kind, stereo: true, name: /^(Guitare|Piste) \d+$/.test(t.name) ? 'Batterie' : t.name,
+    fx: { ...f, amp: { ...f.amp, model: 'none' }, comp: { on: true, th: -22 }, eq: { on: true, g: [2, 0, -2, 0, 1, 2] }, reverb: 0.08 } };
+  return { ...t, kind, stereo: true, name: /^(Guitare|Piste) \d+$/.test(t.name) ? 'Stéréo' : t.name, fx: { ...f, amp: { ...f.amp, model: 'none' }, reverb: 0.05 } };
+}
 export const newTrack = (i) => ({ id: 't' + (i + 1) + '-' + Date.now().toString(36), name: 'Guitare ' + (i + 1), color: COLORS[i % 8], vol: 0.8, pan: 0, mute: false, solo: false, arm: i === 0, clips: [], fx: defaultFx(), auto: { vol: [], pan: [] }, autoRead: true, autoWrite: null, show: null });
 export const newProject = () => ({ name: 'Mon morceau', bpm: 100, beats: 4, click: true, countIn: true, monitor: true, snap: true, master: 0.9, reverb: 'hall-bal', loop: { on: false, a: 0, b: 16 }, buses: { rev: { ret: 1, mute: false }, dly: { div: 0.75, fb: 0.35, ret: 0.8, mute: false } }, mastering: { on: false, low: 1, mid: 0, high: 1.5, comp: 0.3, gain: 3, ceiling: -1, preset: 'off' }, tracks: Array.from({ length: 8 }, (_, i) => newTrack(i)) });
 
@@ -81,7 +89,16 @@ export async function saveMeta(p) {
   } catch { /* stockage indisponible */ }
 }
 // son d'une prise : une seule fois, à l'enregistrement
-export const saveAudio = (id, buffer) => tx('audio', 'readwrite', (s) => s.put({ sr: buffer.sampleRate, data: buffer.getChannelData(0) }, id)).catch(() => {});
+export const saveAudio = (id, buffer) => tx('audio', 'readwrite', (s) => s.put({
+  sr: buffer.sampleRate, data: buffer.getChannelData(0), ...(buffer.numberOfChannels > 1 ? { data2: buffer.getChannelData(1) } : {}),
+}, id)).catch(() => {});
+// recrée le son d'une prise (mono, ou stéréo avec data2)
+function toBuffer(c, a) {
+  const b = c.createBuffer(a.data2 ? 2 : 1, a.data.length, a.sr);
+  b.copyToChannel(a.data, 0);
+  if (a.data2) b.copyToChannel(a.data2, 1);
+  return b;
+}
 export const deleteAudio = (id) => tx('audio', 'readwrite', (s) => s.delete(id)).catch(() => {});
 
 export function freshProject(name) {
@@ -101,7 +118,7 @@ async function hydrate(meta, audioOf) {
       const aid = cl.aid ?? cl.id;
       if (!bufs.has(aid)) {
         const a = await audioOf(aid);
-        if (a) { const b = c.createBuffer(1, a.data.length, a.sr); b.copyToChannel(a.data, 0); bufs.set(aid, b); } else bufs.set(aid, null);
+        if (a) bufs.set(aid, toBuffer(c, a)); else bufs.set(aid, null);
       }
       const b = bufs.get(aid);
       if (!b) continue;
@@ -140,7 +157,7 @@ export function projectToFile(p) {
   const audio = new Map();
   for (const t of p.tracks) for (const cl of t.clips) if (cl.buffer && !audio.has(cl.aid)) audio.set(cl.aid, cl.buffer);
   const list = []; let off = 0;
-  for (const [aid, b] of audio) { list.push({ aid, sr: b.sampleRate, n: b.length, off }); off += b.length * 2; }
+  for (const [aid, b] of audio) { const ch = Math.min(2, b.numberOfChannels); list.push({ aid, sr: b.sampleRate, n: b.length, ch, off }); off += b.length * 2 * ch; }
   const meta = { app: 'multipiste', v: 1, audio: list, project: { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map(({ buffer, ...rest }) => rest) })) } };
   const json = new TextEncoder().encode(JSON.stringify(meta));
   const out = new Uint8Array(9 + json.length + off);
@@ -148,9 +165,11 @@ export function projectToFile(p) {
   new DataView(out.buffer).setUint32(5, json.length, true);
   out.set(json, 9);
   const dv = new DataView(out.buffer, 9 + json.length);
-  for (const { aid, n, off: o } of list) {
-    const d = audio.get(aid).getChannelData(0);
-    for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, d[i])); dv.setInt16(o + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+  for (const { aid, n, ch, off: o } of list) {
+    for (let k = 0; k < ch; k++) {
+      const d = audio.get(aid).getChannelData(k); const base = o + k * n * 2;
+      for (let i = 0; i < n; i++) { const v = Math.max(-1, Math.min(1, d[i])); dv.setInt16(base + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+    }
   }
   return new Blob([out], { type: 'application/octet-stream' });
 }
@@ -167,10 +186,14 @@ export async function projectFromFile(arrayBuffer) {
   for (const a of meta.audio) {
     const nid = 'k' + id + '-' + remap.size;
     remap.set(a.aid, nid);
-    const dv = new DataView(arrayBuffer, base + a.off, a.n * 2);
-    const data = new Float32Array(a.n);
-    for (let i = 0; i < a.n; i++) data[i] = dv.getInt16(i * 2, true) / 0x8000;
-    await put('audio', nid, { sr: a.sr, data });
+    const chans = [];
+    for (let k = 0; k < (a.ch ?? 1); k++) {
+      const dv = new DataView(arrayBuffer, base + a.off + k * a.n * 2, a.n * 2);
+      const data = new Float32Array(a.n);
+      for (let i = 0; i < a.n; i++) data[i] = dv.getInt16(i * 2, true) / 0x8000;
+      chans.push(data);
+    }
+    await put('audio', nid, { sr: a.sr, data: chans[0], ...(chans[1] ? { data2: chans[1] } : {}) });
   }
   const pr = meta.project;
   for (const t of pr.tracks) t.clips = t.clips.map((cl) => ({ ...cl, aid: remap.get(cl.aid ?? cl.id) }));

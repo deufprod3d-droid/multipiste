@@ -17,7 +17,8 @@ const peaksCache = new WeakMap();
 function peaksOf(buf, perSec = 200) {
   let p = peaksCache.get(buf);
   if (p && p.perSec === perSec) return p;
-  const d = buf.getChannelData(0);
+  const chans = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, i) => buf.getChannelData(i));
+  const d = chans[0];
   const n = Math.max(1, Math.ceil(buf.duration * perSec));
   const step = d.length / n;
   const v = new Float32Array(n);
@@ -25,7 +26,7 @@ function peaksOf(buf, perSec = 200) {
   for (let i = 0; i < n; i++) {
     let m = 0;
     const a = Math.floor(i * step); const b = Math.min(d.length, Math.floor((i + 1) * step));
-    for (let k = a; k < b; k++) { const x = Math.abs(d[k]); if (x > m) m = x; }
+    for (const ch of chans) for (let k = a; k < b; k++) { const x = Math.abs(ch[k]); if (x > m) m = x; }
     v[i] = m; if (m > mx) mx = m;
   }
   p = { perSec, v, mx };
@@ -96,6 +97,7 @@ function AudioSetup({ p, upd, onClose, lv }) {
           </select>
           <button type="button" id="connect" className="primary" onClick={() => connect()}>{info ? 'Rebrancher' : 'Brancher ma guitare'}</button>
         </div>
+        <p className="muted small">Guitare : choisis l’entrée où elle est branchée. Batterie électronique ou clavier : choisis ici le module (branché en USB) ou ta carte son, et mets la piste en « Batterie » ou « Clavier » (stéréo) dans la colonne de gauche.</p>
         <div className="seg">
           {[['L', 'Entrée 1'], ['R', 'Entrée 2'], ['both', 'Les deux']].map(([k, n]) => <button type="button" key={k} aria-pressed={chan === k} onClick={() => setChan(k)}>{n}</button>)}
         </div>
@@ -875,6 +877,7 @@ export default function App() {
                           onClick={() => setTrackRaw(t.id, { show: t.show === null || t.show === undefined ? 'vol' : t.show === 'vol' ? 'pan' : null, autoWrite: null })}>{t.show === 'pan' ? 'Pan' : 'A'}</button>
                         {t.show && <button type="button" id={'write-' + i} className={'b-w' + (t.autoWrite ? ' on' : '')} title="Écrire : enregistre tes mouvements pendant la lecture"
                           onClick={() => setTrackRaw(t.id, { autoWrite: t.autoWrite ? null : t.show })}>W</button>}
+                        {t.stereo && <span className="st-mini" title="Piste stéréo">ST</span>}
                         <span className="fxbadge" title="Effets actifs">{[t.fx.wah?.on && 'Wah', t.fx.comp.on && 'C', t.fx.whammy?.on && 'Wh', t.fx.fuzz?.on && 'Fz', t.fx.drive.on && 'OD', t.fx.dist?.on && 'Dist', t.fx.gate?.on && 'NG', t.fx.amp.model !== 'none' && MODELS[t.fx.amp.model].name, t.fx.eq?.on && 'EQ', t.fx.phaser.on && 'Ph', t.fx.chorus.on && 'Ch', t.fx.trem?.on && 'Tr', t.fx.delay.on && 'Dl'].filter(Boolean).join(' · ')}</span>
                       </div>
                       <input type="range" className="hvol" min="0" max="1.2" step="0.01" value={t.vol} onChange={(e) => setTrack(t.id, { vol: +e.target.value })} aria-label={'Volume ' + t.name} />

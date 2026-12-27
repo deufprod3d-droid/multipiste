@@ -4,6 +4,7 @@ Enregistreur 8 pistes pour guitare, dans le navigateur (Chrome ou Edge sur PC), 
 
 - Entrée guitare par la carte son, choix de l'entrée (1, 2 ou les deux), du niveau et de la sortie audio.
 - 8 pistes : armement, Mute, Solo, volume, panoramique ; prises en forme d'onde, déplaçables, calées sur la grille.
+- Type de piste : guitare (mono) ou batterie électronique / clavier (stéréo : entrée 1 = gauche, entrée 2 = droite, ou les 2 canaux USB du module).
 - Effets par piste : compresseur, overdrive, 7 amplis et 69 baffles, phaser, chorus, delay (calable sur le tempo), envoi de réverb.
 - Transport : lecture, enregistrement avec compensation de latence, métronome, décompte, tempo et mesure.
 - Console de mixage avec faders, vumètres et Master ; mastering (égaliseur, compresseur, gain, limiteur).

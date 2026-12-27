@@ -18,16 +18,19 @@ class Cap extends AudioWorkletProcessor {
   constructor() { super(); this.on = false; this.start = 0; this.parts = []; this.len = 0;
     this.port.onmessage = (e) => {
       if (e.data.start != null) { this.on = true; this.start = e.data.start; this.parts = []; this.len = 0; }
-      if (e.data.stop) { this.on = false; const out = new Float32Array(this.len); let o = 0;
-        for (const p of this.parts) { out.set(p, o); o += p.length; }
-        this.parts = []; this.port.postMessage(out, [out.buffer]); }
+      if (e.data.stop) { this.on = false;
+        const nc = this.parts.reduce((m, p) => Math.max(m, p.length), 1);
+        const outs = Array.from({ length: nc }, () => new Float32Array(this.len));
+        let o = 0;
+        for (const p of this.parts) { for (let ch = 0; ch < nc; ch++) outs[ch].set(p[Math.min(ch, p.length - 1)], o); o += p[0].length; }
+        this.parts = []; this.port.postMessage(outs, outs.map((x) => x.buffer)); }
     };
   }
   process(inputs) {
-    const inp = inputs[0][0];
-    if (this.on && inp) {
+    const inp = inputs[0];
+    if (this.on && inp && inp[0]) {
       const skip = Math.max(0, this.start - currentFrame);
-      if (skip < inp.length) { const p = inp.slice(skip); this.parts.push(p); this.len += p.length; }
+      if (skip < inp[0].length) { this.parts.push(inp.map((ch) => ch.slice(skip))); this.len += inp[0].length - skip; }
     }
     return true;
   }
@@ -43,16 +46,17 @@ class Gate extends AudioWorkletProcessor {
     };
   }
   process(inputs, outputs) {
-    const inp = inputs[0][0], out = outputs[0][0];
-    if (!inp || !out) return true;
+    const ins = inputs[0], outs = outputs[0];
+    if (!ins || !ins[0] || !outs[0]) return true;
     const att = 1 - Math.exp(-1 / (sampleRate * 0.002));
     const rel = 1 - Math.exp(-1 / (sampleRate * 0.12));
-    for (let i = 0; i < inp.length; i++) {
-      const a = Math.abs(inp[i]);
+    for (let i = 0; i < ins[0].length; i++) {
+      let a = 0;
+      for (let ch = 0; ch < ins.length; ch++) a = Math.max(a, Math.abs(ins[ch][i]));
       this.env += (a > this.env ? att : rel) * (a - this.env);
       const target = !this.on || this.env > this.th ? 1 : 0;
       this.g += (target > this.g ? 0.02 : 0.0008) * (target - this.g);
-      out[i] = inp[i] * this.g;
+      for (let ch = 0; ch < outs.length; ch++) outs[ch][i] = ins[Math.min(ch, ins.length - 1)][i] * this.g;
     }
     return true;
   }
@@ -186,8 +190,10 @@ function makeChain(c, dest, revBus, dlyBus) {
   let distFor = -1;
   // noise gate
   const gIn = c.createGain(); const gOut = c.createGain();
-  const gateNode = c.__wk ? new AudioWorkletNode(c, 'gate-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }) : null;
-  if (gateNode) gIn.connect(gateNode).connect(gOut); else gIn.connect(gOut);
+  const gateNode = c.__wk ? new AudioWorkletNode(c, 'gate-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }) : null;
+  gIn.connect(gOut);
+  if (gateNode) gateNode.connect(gOut);
+  let gateIn = false;
   // compresseur
   const cp = c.createDynamicsCompressor(); cp.ratio.value = 6; cp.attack.value = 0.005; cp.release.value = 0.2;
   const cpMk = c.createGain(); cpMk.gain.value = 1.6; cp.connect(cpMk);
@@ -292,6 +298,10 @@ function makeChain(c, dest, revBus, dlyBus) {
       // noise gate
       const gt = f.gate ?? { on: false, th: -50 };
       gateNode?.port.postMessage({ on: gt.on, db: gt.th });
+      if (gateNode && gt.on !== gateIn) {
+        try { if (gt.on) { gIn.disconnect(gOut); gIn.connect(gateNode); } else { gIn.disconnect(gateNode); gIn.connect(gOut); } } catch { /* déjà fait */ }
+        gateIn = gt.on;
+      }
       // égaliseur
       const e = f.eq ?? { on: false, g: [0, 0, 0, 0, 0, 0] };
       eq.forEach((b, i) => smooth(b.gain, e.on ? e.g[i] : 0, c));
@@ -400,9 +410,10 @@ function makeBuses(c, out) {
 export async function init() {
   if (N) return N;
   const c = ctx();
-  let cap = null;
+  let cap = null; let capS = null;
   if (await addWorklets(c)) {
     try { cap = new AudioWorkletNode(c, 'cap', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' }); } catch { /* pas d'enregistrement possible */ }
+    try { capS = new AudioWorkletNode(c, 'cap', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete' }); } catch { /* mono seulement */ }
   }
   const outMute = c.createGain(); outMute.connect(c.destination); // coupé quand l'accordeur est allumé
   const b = makeBuses(c, outMute);
@@ -416,9 +427,16 @@ export async function init() {
   const inAn = c.createAnalyser(); inAn.fftSize = 1024; trim.connect(inAn);
   const tunAn = c.createAnalyser(); tunAn.fftSize = 4096; trim.connect(tunAn);
   if (cap) trim.connect(cap);
+  // entrée stéréo (batterie électronique, clavier…) : entrée 1 = gauche, entrée 2 = droite
+  const merge = c.createChannelMerger(2);
+  split.connect(merge, 0, 0); split.connect(merge, 1, 1);
+  const trimS = c.createGain(); trimS.channelCount = 2; trimS.channelCountMode = 'explicit'; trimS.channelInterpretation = 'discrete';
+  merge.connect(trimS);
+  if (capS) trimS.connect(capS);
+  const monGainS = c.createGain(); trimS.connect(monGainS);
   const click = c.createGain(); click.gain.value = 0.6; click.connect(c.destination);
   const monGain = c.createGain(); trim.connect(monGain); // écoute de la guitare (coupée pendant la lecture)
-  N = { ...b, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, inAn, cap, click, monGain, src: null, stream: null, monitorTo: null };
+  N = { ...b, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, trimS, inAn, cap, capS, click, monGain, monGainS, src: null, stream: null, monitorTo: null, monitorS: false };
   return N;
 }
 
@@ -462,6 +480,7 @@ export function setInput({ channel, gainDb }) {
   smooth(N.chL.gain, channel === 'R' ? 0 : 1, c);
   smooth(N.chR.gain, channel === 'L' ? 0 : 1, c);
   smooth(N.trim.gain, 10 ** (gainDb / 20), c);
+  smooth(N.trimS.gain, 10 ** (gainDb / 20), c);
 }
 export const canPickOutput = () => typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 export async function setOutput(id) { if (canPickOutput()) await ctx().setSinkId(id === 'default' ? '' : id); }
@@ -558,9 +577,14 @@ export function syncProject(p) {
   const armed = p.tracks.find((t) => t.arm);
   const to = armed && p.monitor ? chains.get(armed.id) : null;
   if (N.monitorTo !== to) {
-    if (N.monitorTo) try { N.monGain.disconnect(N.monitorTo.input); } catch { /* déjà fait */ }
-    if (to) N.monGain.connect(to.input);
+    if (N.monitorTo) try { (N.monitorS ? N.monGainS : N.monGain).disconnect(N.monitorTo.input); } catch { /* déjà fait */ }
+    N.monitorS = !!armed?.stereo;
+    if (to) (N.monitorS ? N.monGainS : N.monGain).connect(to.input);
     N.monitorTo = to;
+  } else if (to && N.monitorS !== !!armed?.stereo) {
+    try { (N.monitorS ? N.monGainS : N.monGain).disconnect(to.input); } catch { /* déjà fait */ }
+    N.monitorS = !!armed?.stereo;
+    (N.monitorS ? N.monGainS : N.monGain).connect(to.input);
   }
 }
 
@@ -608,7 +632,7 @@ function stopSources() {
   for (const s of T.srcs) { try { s.stop(); } catch { /* déjà fini */ } }
   T.srcs = [];
   T.loop = null; T.next = null;
-  N?.monGain.gain.setTargetAtTime(1, ctx().currentTime, 0.02);
+  for (const g of N ? [N.monGain, N.monGainS] : []) g.gain.setTargetAtTime(1, ctx().currentTime, 0.02);
   for (const t of T.tracks ?? []) chains.get(t.id)?.release(t);
   clearInterval(T.timer);
   T.pos0 = position();
@@ -633,7 +657,7 @@ export function play(p, { countIn = 0 } = {}) {
   if (c.state !== 'running') c.resume();
   if (T.playing) stopSources();
   // en lecture seule, on n'écoute plus la guitare en direct (pas de souffle) ; à l'enregistrement, si
-  N.monGain.gain.setTargetAtTime(T.recArm || p.monitorPlay ? 1 : 0, c.currentTime, 0.01);
+  for (const g of [N.monGain, N.monGainS]) g.gain.setTargetAtTime(T.recArm || p.monitorPlay ? 1 : 0, c.currentTime, 0.01);
   T.bpm = p.bpm; T.beats = p.beats; T.click = p.click;
   const beat = 60 / p.bpm;
   const pre = countIn * p.beats * beat;
@@ -661,23 +685,24 @@ export function record(p, onDone) {
   play(p, { countIn: p.countIn ? 1 : 0 });
   T.recArm = false;
   const c = ctx();
-  T.rec = { track: armed.id, start: T.pos0, onDone, sr: c.sampleRate };
-  N.cap.port.onmessage = (e) => {
+  const cap = armed.stereo && N.capS ? N.capS : N.cap;
+  T.rec = { track: armed.id, start: T.pos0, onDone, sr: c.sampleRate, cap };
+  cap.port.onmessage = (e) => {
     const r = T.rec; T.rec = null;
     if (!r) return;
     const lat = Math.round(((c.baseLatency || 0) + (c.outputLatency || 0) + inputLatency()) * r.sr);
-    const data = e.data.subarray(Math.min(lat, e.data.length));
-    if (data.length < r.sr * 0.2) { r.onDone(null); return; }
-    const buf = c.createBuffer(1, data.length, r.sr);
-    buf.copyToChannel(data, 0);
+    const chans = e.data.map((d) => d.subarray(Math.min(lat, d.length)));
+    if (chans[0].length < r.sr * 0.2) { r.onDone(null); return; }
+    const buf = c.createBuffer(chans.length, chans[0].length, r.sr);
+    chans.forEach((d, ch) => buf.copyToChannel(d, ch));
     r.onDone({ track: r.track, start: r.start, buffer: buf });
   };
-  N.cap.port.postMessage({ start: Math.round(T.t0 * c.sampleRate) });
+  cap.port.postMessage({ start: Math.round(T.t0 * c.sampleRate) });
   return true;
 }
 
 export function stop() {
-  if (T.rec) N.cap.port.postMessage({ stop: true });
+  if (T.rec) T.rec.cap.port.postMessage({ stop: true });
   if (T.playing) stopSources();
 }
 
@@ -697,9 +722,10 @@ async function render(p, { only = null, raw = false, mastering = true, length } 
   const len = length ?? Math.ceil((end + 3) * sr);
   if (raw) {
     // son brut : les prises avec leur volume et leurs fondus, en mono
-    const oc = new OfflineAudioContext(1, len, sr);
-    const sum = oc.createGain(); sum.connect(oc.destination);
     const t = p.tracks.find((x) => x.id === only);
+    const nch = t.clips.some((cl) => cl.buffer?.numberOfChannels > 1) ? 2 : 1;
+    const oc = new OfflineAudioContext(nch, len, sr);
+    const sum = oc.createGain(); sum.connect(oc.destination);
     const xf = crossfades(t.clips);
     for (const cl of t.clips) schedClip(oc, sum, cl, xf.get(cl.id), 0, 0, null);
     return oc.startRendering();

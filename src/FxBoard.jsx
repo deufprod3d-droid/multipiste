@@ -3,6 +3,7 @@ import { MODELS, IRS, IR_SETS, CABS, cabKey } from './fx/amps.js';
 import { useEffect, useState } from 'react';
 import Knob, { ten, pct } from './Knob.jsx';
 import * as E from './engine.js';
+import { trackKind } from './project.js';
 import { detectPitch, noteName } from './pitch.js';
 
 // habillage de chaque modèle d'ampli : tissu, façade, boutons
@@ -281,7 +282,15 @@ export function FxColumn({ t, setT, p, upd }) {
   const pl = pedalList(f, fx, p, true);
   return (
     <aside className="fxcol" aria-label={'Effets de ' + t.name}>
-      <div className="fxcol-title" style={{ '--c': t.color }}><i /> <b>{t.name}</b></div>
+      <div className="fxcol-title" style={{ '--c': t.color }}><i /> <b>{t.name}</b>{t.stereo && <em className="st-badge">STÉRÉO</em>}</div>
+      <label className="kind-pick">Type de piste
+        <select id="track-kind" value={t.kind ?? (t.stereo ? 'line' : 'guitar')} onChange={(e) => { const n = trackKind(t, e.target.value); setT({ kind: n.kind, stereo: n.stereo, name: n.name, fx: n.fx }); }}>
+          <option value="guitar">🎸 Guitare (mono)</option>
+          <option value="drums">🥁 Batterie électronique (stéréo)</option>
+          <option value="line">🎹 Clavier ou autre (stéréo)</option>
+        </select>
+      </label>
+      {t.stereo && <p className="kind-help">Choisis ta batterie ou ta carte son dans <b>Réglages audio</b>, puis enregistre comme d’habitude.</p>}
       <CatLegend />
       <div className="fxcol-chain">
         <span className="fxcol-in">Guitare ↓</span>
