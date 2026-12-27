@@ -3,7 +3,7 @@ import * as E from './engine.js';
 import { MODELS, IRS, IR_SETS, IR_CREDIT, CABS, cabKey } from './fx/amps.js';
 import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
 import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject } from './project.js';
-import Knob, { ten, pct } from './Knob.jsx';
+import Knob, { ten, pct, CAP } from './Knob.jsx';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
 const ROW = 76;     // hauteur d'une piste
@@ -144,11 +144,11 @@ function Inspector({ t, setT, p, upd }) {
       <div className="insp-title" style={{ '--c': t.color }}><i /> <b>{t.name}</b></div>
       <h4>Inserts</h4>
       <Slot id="comp" name="Compresseur" on={f.comp.on} toggle={() => fx('comp', 'on')(!f.comp.on)}>
-        <Knob id="k-comp" label="Seuil" value={-f.comp.th} min={10} max={50} step={1} def={28} fmt={(v) => '−' + v + ' dB'} onChange={(v) => fx('comp', 'th')(-v)} />
+        <Knob id="k-comp" label="Seuil" cap={CAP.dyn} value={-f.comp.th} min={10} max={50} step={1} def={28} fmt={(v) => '−' + v + ' dB'} onChange={(v) => fx('comp', 'th')(-v)} />
       </Slot>
       <Slot id="drive" name="Overdrive" on={f.drive.on} toggle={() => fx('drive', 'on')(!f.drive.on)}>
-        <Knob label="Drive" value={f.drive.gain} def={0.3} onChange={fx('drive', 'gain')} />
-        <Knob label="Tone" value={f.drive.tone} def={0.6} onChange={fx('drive', 'tone')} />
+        <Knob label="Drive" cap={CAP.gain} value={f.drive.gain} def={0.3} onChange={fx('drive', 'gain')} />
+        <Knob label="Tone" cap={CAP.high} value={f.drive.tone} def={0.6} onChange={fx('drive', 'tone')} />
       </Slot>
       <div className={'slot' + (f.amp.model !== 'none' ? ' on' : '')}>
         <div className="slot-head static"><i className="slot-led" /> Ampli
@@ -160,11 +160,11 @@ function Inspector({ t, setT, p, upd }) {
         {f.amp.model !== 'none' && (
           <div className="slot-body">
             <p className="muted small insp-note">{m.look === 'acoustic' ? 'Préampli d’électro-acoustique' : 'Inspiré du ' + m.insp}</p>
-            {m.look !== 'acoustic' && <Knob id="k-gain" label="Gain" value={f.amp.gain} def={0.3} onChange={amp('gain')} />}
-            <Knob label="Graves" value={f.amp.bass} def={0.5} onChange={amp('bass')} />
-            <Knob label="Médiums" value={f.amp.mid} def={0.5} onChange={amp('mid')} />
-            <Knob label="Aigus" value={f.amp.treble} def={0.6} onChange={amp('treble')} />
-            {m.look !== 'acoustic' && <Knob label="Présence" value={f.amp.presence} def={0.5} onChange={amp('presence')} />}
+            {m.look !== 'acoustic' && <Knob id="k-gain" label="Gain" cap={CAP.gain} value={f.amp.gain} def={0.3} onChange={amp('gain')} />}
+            <Knob label="Graves" cap={CAP.low} value={f.amp.bass} def={0.5} onChange={amp('bass')} />
+            <Knob label="Médiums" cap={CAP.mid} value={f.amp.mid} def={0.5} onChange={amp('mid')} />
+            <Knob label="Aigus" cap={CAP.high} value={f.amp.treble} def={0.6} onChange={amp('treble')} />
+            {m.look !== 'acoustic' && <Knob label="Présence" cap={CAP.pres} value={f.amp.presence} def={0.5} onChange={amp('presence')} />}
             {m.ir && (
               <label className="field small full">Baffle
                 <select value={IRS[cabKey(f.amp.cab)] ? cabKey(f.amp.cab) : f.amp.cab} onChange={(e) => amp('cab')(e.target.value)}>
@@ -178,17 +178,17 @@ function Inspector({ t, setT, p, upd }) {
         )}
       </div>
       <Slot id="phaser" name="Phaser" on={f.phaser.on} toggle={() => fx('phaser', 'on')(!f.phaser.on)}>
-        <Knob label="Vitesse" value={f.phaser.rate} def={0.3} onChange={fx('phaser', 'rate')} />
-        <Knob label="Dosage" value={f.phaser.mix} def={0.6} onChange={fx('phaser', 'mix')} />
+        <Knob label="Vitesse" cap={CAP.time} value={f.phaser.rate} def={0.3} onChange={fx('phaser', 'rate')} />
+        <Knob label="Dosage" cap={CAP.send} value={f.phaser.mix} def={0.6} onChange={fx('phaser', 'mix')} />
       </Slot>
       <Slot id="chorus" name="Chorus" on={f.chorus.on} toggle={() => fx('chorus', 'on')(!f.chorus.on)}>
-        <Knob label="Vitesse" value={f.chorus.rate} def={0.3} onChange={fx('chorus', 'rate')} />
-        <Knob label="Dosage" value={f.chorus.mix} def={0.5} onChange={fx('chorus', 'mix')} />
+        <Knob label="Vitesse" cap={CAP.time} value={f.chorus.rate} def={0.3} onChange={fx('chorus', 'rate')} />
+        <Knob label="Dosage" cap={CAP.send} value={f.chorus.mix} def={0.5} onChange={fx('chorus', 'mix')} />
       </Slot>
       <Slot id="delay" name="Delay" on={f.delay.on} toggle={() => fx('delay', 'on')(!f.delay.on)}>
-        <Knob label="Temps" value={f.delay.time} min={0.05} max={1.5} def={0.375} fmt={(v) => Math.round(v * 1000) + ' ms'} onChange={fx('delay', 'time')} />
-        <Knob label="Répét." value={f.delay.fb} max={0.85} def={0.3} onChange={fx('delay', 'fb')} />
-        <Knob label="Dosage" value={f.delay.mix} def={0.25} onChange={fx('delay', 'mix')} />
+        <Knob label="Temps" cap={CAP.time} value={f.delay.time} min={0.05} max={1.5} def={0.375} fmt={(v) => Math.round(v * 1000) + ' ms'} onChange={fx('delay', 'time')} />
+        <Knob label="Répét." cap={CAP.time} value={f.delay.fb} max={0.85} def={0.3} onChange={fx('delay', 'fb')} />
+        <Knob label="Dosage" cap={CAP.send} value={f.delay.mix} def={0.25} onChange={fx('delay', 'mix')} />
         <div className="sync">
           {[['1/4', 1], ['1/8', 0.5], ['1/8 .', 0.75], ['1/16', 0.25]].map(([n, b]) => (
             <button type="button" key={n} onClick={() => fx('delay', 'time')(Math.min(1.5, (60 / p.bpm) * b))}>{n}</button>
@@ -197,9 +197,9 @@ function Inspector({ t, setT, p, upd }) {
       </Slot>
       <h4>Envoi</h4>
       <div className="slot on"><div className="slot-body">
-        <Knob id="k-rev" label="Réverb" value={f.reverb} def={0.15} fmt={pct} onChange={fx('reverb')} />
-        <Knob label="Pan" value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G ' : 'D ') + Math.round(Math.abs(v) * 100))} onChange={(v) => setT({ pan: v })} />
-        <Knob label="Volume" value={t.vol} max={1.2} def={0.8} fmt={(v) => db(v) + ' dB'} onChange={(v) => setT({ vol: v })} />
+        <Knob id="k-rev" label="Réverb" cap={CAP.send} value={f.reverb} def={0.15} fmt={pct} onChange={fx('reverb')} />
+        <Knob label="Pan" cap={CAP.pan} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G ' : 'D ') + Math.round(Math.abs(v) * 100))} onChange={(v) => setT({ pan: v })} />
+        <Knob label="Volume" cap={CAP.vol} value={t.vol} max={1.2} def={0.8} fmt={(v) => db(v) + ' dB'} onChange={(v) => setT({ vol: v })} />
       </div></div>
       <label className="field small full">Réverb générale (pour toutes les pistes)
         <select id="rev-type" value={p.reverb} onChange={(e) => upd({ reverb: e.target.value })}>
@@ -228,15 +228,15 @@ function Mastering({ p, upd, lv }) {
       </div>
       <p className="mst-h">Égaliseur</p>
       <div className="mst-row">
-        <Knob label="Graves" size={40} value={m.low} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('low')} />
-        <Knob label="Médiums" size={40} value={m.mid} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('mid')} />
-        <Knob label="Aigus" size={40} value={m.high} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('high')} />
+        <Knob label="Graves" size={40} cap={CAP.low} value={m.low} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('low')} />
+        <Knob label="Médiums" size={40} cap={CAP.mid} value={m.mid} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('mid')} />
+        <Knob label="Aigus" size={40} cap={CAP.high} value={m.high} min={-6} max={6} step={0.5} def={0} fmt={sgn} onChange={set('high')} />
       </div>
       <p className="mst-h">Dynamique</p>
       <div className="mst-row">
-        <Knob id="mst-comp" label="Compression" size={40} value={m.comp} def={0.3} fmt={pct} onChange={set('comp')} />
-        <Knob id="mst-gain" label="Gain" size={40} value={m.gain} min={0} max={12} step={0.5} def={3} fmt={sgn} onChange={set('gain')} />
-        <Knob label="Plafond" size={40} value={m.ceiling} min={-6} max={-0.1} step={0.1} def={-1} fmt={(v) => v.toFixed(1) + ' dB'} onChange={set('ceiling')} />
+        <Knob id="mst-comp" label="Compression" size={40} cap={CAP.dyn} value={m.comp} def={0.3} fmt={pct} onChange={set('comp')} />
+        <Knob id="mst-gain" label="Gain" size={40} cap={CAP.gain} value={m.gain} min={0} max={12} step={0.5} def={3} fmt={sgn} onChange={set('gain')} />
+        <Knob label="Plafond" size={40} cap={CAP.vol} value={m.ceiling} min={-6} max={-0.1} step={0.1} def={-1} fmt={(v) => v.toFixed(1) + ' dB'} onChange={set('ceiling')} />
       </div>
       <div className="mst-meters">
         <span>Puissance <b id="mst-loud">{lv && lv.loud > -59 ? Math.round(lv.loud) + ' dB' : '—'}</b></span>
@@ -248,15 +248,21 @@ function Mastering({ p, upd, lv }) {
 }
 
 // ---------- Console de mixage ----------
+const SCALE = [['+6', 1.2], ['0', 1], ['−6', 0.5], ['−12', 0.25], ['−24', 0.063], ['−∞', 0]];
 function Fader({ id, value, onChange, label }) {
   return (
-    <input type="range" id={id} className="vfader" min="0" max="1.2" step="0.01" value={value} aria-label={label} aria-orientation="vertical"
+    <div className="fader">
+      <div className="fader-scale" aria-hidden="true">{SCALE.map(([n, g]) => <span key={n} style={{ bottom: (g / 1.2) * 100 + '%' }}>{n}</span>)}</div>
+      <div className="fader-slot" aria-hidden="true" />
+      <input type="range" id={id} className="vfader" min="0" max="1.2" step="0.01" value={value} aria-label={label} aria-orientation="vertical"
       onChange={(e) => onChange(+e.target.value)} onDoubleClick={() => onChange(0.8)} />
+    </div>
   );
 }
 function Meter({ v }) {
   const h = Math.min(100, Math.max(0, (20 * Math.log10(v + 1e-6) + 48) / 48 * 100));
-  return <div className="vmeter"><span style={{ height: h + '%' }} className={v > 0.95 ? 'clip' : ''} /></div>;
+  // le dégradé est fixe sur toute la hauteur : seule la partie allumée se voit
+  return <div className="vmeter"><span style={{ height: '100%', clipPath: `inset(${100 - h}% 0 0 0)` }} /></div>;
 }
 function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
   const ins = [['comp', 'Comp'], ['drive', 'Drive'], ['amp', 'Ampli'], ['phaser', 'Phaser'], ['chorus', 'Chorus'], ['delay', 'Delay']];
@@ -270,8 +276,8 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
               return <span key={k} className={on ? 'on' : ''}>{k === 'amp' && on ? MODELS[t.fx.amp.model].name : n}</span>;
             })}
           </div>
-          <Knob label="Rév." size={36} value={t.fx.reverb} def={0.15} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, reverb: v } })} />
-          <Knob label="Pan" size={36} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G' : 'D') + Math.round(Math.abs(v) * 100))} onChange={(v) => setTrack(t.id, { pan: v })} />
+          <Knob label="Rév." size={40} cap={CAP.send} value={t.fx.reverb} def={0.15} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, reverb: v } })} />
+          <Knob label="Pan" size={40} cap={CAP.pan} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G' : 'D') + Math.round(Math.abs(v) * 100))} onChange={(v) => setTrack(t.id, { pan: v })} />
           <div className="strip-btns">
             <button type="button" className={'b-m' + (t.mute ? ' on' : '')} onClick={() => setTrack(t.id, { mute: !t.mute })} aria-pressed={t.mute} aria-label={'Muet ' + t.name}>M</button>
             <button type="button" className={'b-s' + (t.solo ? ' on' : '')} onClick={() => setTrack(t.id, { solo: !t.solo })} aria-pressed={t.solo} aria-label={'Solo ' + t.name}>S</button>
@@ -282,10 +288,9 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
             <Meter v={lv?.tracks[t.id] ?? 0} />
           </div>
           <b className="strip-db">{db(t.vol)}</b>
-          <div className="strip-name">{t.name}</div>
+          <div className="strip-name" style={{ '--c': t.color }}>{t.name}</div>
         </div>
       ))}
-      <Mastering p={p} upd={upd} lv={lv} />
       <div className="strip master">
         <div className="strip-ins"><span className="on">Limiteur</span><span className="on">Réverb</span></div>
         <div className="strip-fader">
@@ -295,6 +300,7 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
         <b className="strip-db">{db(p.master)}</b>
         <div className="strip-name">Master</div>
       </div>
+      <Mastering p={p} upd={upd} lv={lv} />
     </div>
   );
 }

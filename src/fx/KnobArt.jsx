@@ -39,9 +39,47 @@ function GlowKnob({ size, ang, uid, off }) {
   );
 }
 
-// kind : glow | skirt | gold | chicken | chrome | cream | pedal
-export default function KnobArt({ kind, size, ang, ticks = true, ink = '#fff', off }) {
+// Potard de console : graduation imprimée, jupe striée noire, capuchon coloré, trait blanc
+function MixKnob({ size, ang, uid, off, cap = '#c9c5bd' }) {
+  const c = size / 2;
+  const R = size * 0.31;
+  const ticks = Array.from({ length: 11 }, (_, i) => {
+    const a = -135 + 27 * i;
+    const [x1, y1] = P(c, c, R * 1.22, a);
+    const [x2, y2] = P(c, c, R * (i % 5 === 0 ? 1.48 : 1.38), a);
+    return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className={'mk-tick' + (i % 5 === 0 ? ' big' : '')} />;
+  });
+  const ridges = Array.from({ length: 28 }, (_, i) => {
+    const a = (360 / 28) * i;
+    const [x1, y1] = P(c, c, R * 0.86, a);
+    const [x2, y2] = P(c, c, R, a);
+    return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#000" strokeOpacity=".55" strokeWidth={size * 0.018} />;
+  });
+  const [px, py] = P(c, c, R * 0.62, 0);
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true" className={'knob-art mix' + (off ? ' off' : '')}>
+      <defs>
+        <radialGradient id={uid + 's'} cx="45%" cy="35%" r="70%"><stop offset="0" stopColor="#4a4a4e" /><stop offset=".6" stopColor="#1c1c1f" /><stop offset="1" stopColor="#0b0b0c" /></radialGradient>
+        <radialGradient id={uid + 'c'} cx="40%" cy="30%" r="75%"><stop offset="0" stopColor="#fff" stopOpacity=".55" /><stop offset=".35" stopColor={cap} /><stop offset="1" stopColor={cap} stopOpacity=".75" /></radialGradient>
+        <radialGradient id={uid + 'h'} cx="50%" cy="50%" r="50%"><stop offset=".7" stopColor="#000" stopOpacity=".55" /><stop offset="1" stopColor="#000" stopOpacity="0" /></radialGradient>
+      </defs>
+      {ticks}
+      <circle cx={c} cy={c + size * 0.035} r={R * 1.08} fill={`url(#${uid}h)`} />
+      <g transform={`rotate(${ang} ${c} ${c})`}>
+        <circle cx={c} cy={c} r={R} fill={`url(#${uid}s)`} stroke="#000" strokeWidth="1" />
+        {ridges}
+        <circle cx={c} cy={c} r={R * 0.66} fill={`url(#${uid}c)`} stroke="#0008" strokeWidth="1" />
+        <line x1={c} y1={c - R * 0.12} x2={px} y2={c - R * 0.95} stroke="#fff" strokeWidth={size * 0.05} strokeLinecap="round" />
+      </g>
+      <ellipse cx={c - R * 0.22} cy={c - R * 0.36} rx={R * 0.34} ry={R * 0.2} fill="#fff" opacity=".18" />
+    </svg>
+  );
+}
+
+// kind : mix | glow | skirt | gold | chicken | chrome | cream | pedal
+export default function KnobArt({ kind, size, ang, ticks = true, ink = '#fff', off, cap }) {
   const uid = useId().replace(/:/g, '');
+  if (kind === 'mix') return <MixKnob size={size} ang={ang} uid={uid} off={off} cap={cap} />;
   if (kind === 'glow') return <GlowKnob size={size} ang={ang} uid={uid} off={off} />;
   const c = size / 2;
   const R = size * (ticks ? 0.33 : 0.42); // rayon du bouton

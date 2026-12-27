@@ -6,7 +6,10 @@ export const ten = (v) => (Math.round(v * 100) / 10).toLocaleString('fr-FR');
 export const pct = (v) => Math.round(v * 100) + ' %';
 
 // Bouton rond : glisser vers le haut ou le bas, molette, flèches, double-clic = valeur par défaut
-export default function Knob({ id, label, value, min = 0, max = 1, step = 0.01, def, fmt = ten, onChange, size = 46, disabled }) {
+// couleurs de capuchon, comme sur une console
+export const CAP = { gain: '#e0582f', low: '#3a78e0', mid: '#2fa65f', high: '#d9443a', pres: '#e8a23a', time: '#e9c63a', send: '#f08a24', pan: '#e9e6df', vol: '#9aa0a8', dyn: '#7a62d8' };
+
+export default function Knob({ id, label, value, min = 0, max = 1, step = 0.01, def, fmt = ten, onChange, size = 46, disabled, cap = CAP.vol }) {
   const drag = useRef(null);
   const t = (value - min) / (max - min);
   const ang = -135 + 270 * t;
@@ -26,7 +29,7 @@ export default function Knob({ id, label, value, min = 0, max = 1, step = 0.01, 
           const m = { ArrowUp: k, ArrowRight: k, ArrowDown: -k, ArrowLeft: -k }[e.key];
           if (m) { e.preventDefault(); e.stopPropagation(); set(value + m); }
         }}>
-        <KnobArt kind="glow" size={size} ang={ang} off={disabled} />
+        <KnobArt kind="mix" size={size} ang={ang} off={disabled} cap={cap} />
       </div>
       <span className="knob-label">{label}</span>
       <b className="knob-num">{fmt(value)}</b>
