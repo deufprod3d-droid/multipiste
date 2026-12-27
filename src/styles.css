@@ -580,3 +580,18 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border-radius: 
 #v-help { min-height: 24px; padding: 2px 10px; font-size: 12px; border-radius: 6px; background: #12304f; border-color: #2f6fb8; color: #cfe6ff; }
 #v-help:hover { border-color: #3fa2ff; }
 #v-help[aria-pressed=true] { background: #3fa2ff; color: #031220; border-color: #3fa2ff; }
+
+/* ---------- Couleurs des onglets et boutons du haut ---------- */
+#v-arrange { --tc: #3fa2ff; } #v-mixer { --tc: #3ecf6e; } #v-fx { --tc: #ff8a3d; } #b-dock { --tc: #33c7b4; }
+#audio-setup { --tc: #9fe870; } #b-master { --tc: #a07bff; } #export { --tc: #ff5b8a; } #export-stems { --tc: #f2b233; }
+#b-songs { --tc: #e9c63a; } #b-open { --tc: #7fd3ff; } #b-save { --tc: #5fd0a0; }
+.tbar .seg button, .tb-right > button { position: relative; color: color-mix(in srgb, var(--tc, #ddd) 70%, #fff); border-color: color-mix(in srgb, var(--tc, #555) 35%, #000);
+  background: linear-gradient(color-mix(in srgb, var(--tc, #333) 14%, #26282d), color-mix(in srgb, var(--tc, #333) 8%, #1d1f23)); }
+.tbar .seg button { border-bottom: 3px solid color-mix(in srgb, var(--tc) 55%, #000); }
+.tbar .seg button:hover, .tb-right > button:hover { color: #fff; border-color: var(--tc); }
+/* onglet actif : bien allumé */
+.tbar .seg button[aria-pressed=true], .tb-right > button.on, #audio-setup.in-ok {
+  background: linear-gradient(color-mix(in srgb, var(--tc) 85%, #fff 10%), color-mix(in srgb, var(--tc) 70%, #000));
+  color: #0b0c0e; border-color: var(--tc); text-shadow: 0 1px 0 #ffffff55; box-shadow: 0 0 12px color-mix(in srgb, var(--tc) 55%, transparent); font-weight: 700; }
+#audio-setup.in-ok .dot { background: #0b3d12; box-shadow: none; }
+#audio-setup.in-off { --tc: #ff7a66; }
