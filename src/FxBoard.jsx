@@ -39,30 +39,34 @@ function Pedal({ id, name, sub, style, cat, on, toggle, children }) {
     </div>
   );
 }
+// potards de pédale et d'ampli : composants fixes (sinon ils seraient recréés à chaque image et ne tourneraient pas)
+function PK({ sz, ...props }) { return <Knob kind="pedal" size={sz} {...props} />; }
+function AK({ look, sz, ...props }) { return <Knob kind={look.knob} ink={look.ink} size={sz} {...props} />; }
+
 // toutes les pédales, dans l'ordre du signal : avant l'ampli, puis après
 export function pedalList(f, fx, p, small) {
-  const P = (props) => <Knob kind="pedal" size={small ? 38 : 44} {...props} />;
+  const sz = small ? 38 : 44;
   const wah = f.wah, wh = f.whammy, fz = f.fuzz, ds = f.dist, gt = f.gate, eq = f.eq, tr = f.trem;
   const pre = [
     { id: 'wah', name: 'Wah', sub: 'Pédale d’expression', style: 'wah', cat: 'mod', on: wah.on, knobs: [
-      <P key="a" label="Position" value={wah.pos} def={0.5} onChange={fx('wah', 'pos')} />,
-      <P key="b" label="Auto" value={wah.auto} def={0} fmt={(v) => (v < 0.01 ? 'off' : ten(v))} onChange={fx('wah', 'auto')} />] },
+      <PK sz={sz} key="a" label="Position" value={wah.pos} def={0.5} onChange={fx('wah', 'pos')} />,
+      <PK sz={sz} key="b" label="Auto" value={wah.auto} def={0} fmt={(v) => (v < 0.01 ? 'off' : ten(v))} onChange={fx('wah', 'auto')} />] },
     { id: 'comp', name: 'Sustain', sub: 'Compresseur', style: 'blue', cat: 'trt', on: f.comp.on, knobs: [
-      <P key="a" label="Seuil" value={-f.comp.th} min={10} max={50} step={1} def={28} fmt={(v) => '−' + v} onChange={(v) => fx('comp', 'th')(-v)} />] },
+      <PK sz={sz} key="a" label="Seuil" value={-f.comp.th} min={10} max={50} step={1} def={28} fmt={(v) => '−' + v} onChange={(v) => fx('comp', 'th')(-v)} />] },
     { id: 'whammy', name: 'Whammy', sub: 'Transposition', style: 'red', cat: 'mod', on: wh.on, knobs: [
-      <P key="a" label="Intervalle" value={Math.max(0, E.WHAMMY.findIndex(([v]) => v === wh.semi))} min={0} max={3} step={1} def={0} fmt={(v) => E.WHAMMY[v][1]} onChange={(v) => fx('whammy', 'semi')(E.WHAMMY[v][0])} />,
-      <P key="b" label="Dosage" value={wh.mix} def={0.5} onChange={fx('whammy', 'mix')} />] },
+      <PK sz={sz} key="a" label="Intervalle" value={Math.max(0, E.WHAMMY.findIndex(([v]) => v === wh.semi))} min={0} max={3} step={1} def={0} fmt={(v) => E.WHAMMY[v][1]} onChange={(v) => fx('whammy', 'semi')(E.WHAMMY[v][0])} />,
+      <PK sz={sz} key="b" label="Dosage" value={wh.mix} def={0.5} onChange={fx('whammy', 'mix')} />] },
     { id: 'fuzz', name: 'Fuzz', sub: 'Silicium', style: 'teal', cat: 'sat', on: fz.on, knobs: [
-      <P key="a" label="Fuzz" value={fz.gain} def={0.6} onChange={fx('fuzz', 'gain')} />,
-      <P key="b" label="Tone" value={fz.tone} def={0.5} onChange={fx('fuzz', 'tone')} />] },
+      <PK sz={sz} key="a" label="Fuzz" value={fz.gain} def={0.6} onChange={fx('fuzz', 'gain')} />,
+      <PK sz={sz} key="b" label="Tone" value={fz.tone} def={0.5} onChange={fx('fuzz', 'tone')} />] },
     { id: 'drive', name: 'Overdrive', sub: 'Lampe saturée', style: 'gold', cat: 'sat', on: f.drive.on, knobs: [
-      <P key="a" label="Drive" value={f.drive.gain} def={0.3} onChange={fx('drive', 'gain')} />,
-      <P key="b" label="Tone" value={f.drive.tone} def={0.6} onChange={fx('drive', 'tone')} />] },
+      <PK sz={sz} key="a" label="Drive" value={f.drive.gain} def={0.3} onChange={fx('drive', 'gain')} />,
+      <PK sz={sz} key="b" label="Tone" value={f.drive.tone} def={0.6} onChange={fx('drive', 'tone')} />] },
     { id: 'dist', name: 'Distortion', sub: 'Gros son', style: 'black', cat: 'sat', on: ds.on, knobs: [
-      <P key="a" label="Gain" value={ds.gain} def={0.5} onChange={fx('dist', 'gain')} />,
-      <P key="b" label="Tone" value={ds.tone} def={0.5} onChange={fx('dist', 'tone')} />] },
+      <PK sz={sz} key="a" label="Gain" value={ds.gain} def={0.5} onChange={fx('dist', 'gain')} />,
+      <PK sz={sz} key="b" label="Tone" value={ds.tone} def={0.5} onChange={fx('dist', 'tone')} />] },
     { id: 'gate', name: 'Noise Gate', sub: 'Anti-souffle', style: 'charcoal', cat: 'trt', on: gt.on, knobs: [
-      <P key="a" label="Seuil" value={-gt.th} min={30} max={80} step={1} def={50} fmt={(v) => '−' + v} onChange={(v) => fx('gate', 'th')(-v)} />] },
+      <PK sz={sz} key="a" label="Seuil" value={-gt.th} min={30} max={80} step={1} def={50} fmt={(v) => '−' + v} onChange={(v) => fx('gate', 'th')(-v)} />] },
   ];
   const post = [
     { id: 'eq', name: 'Égaliseur', sub: '6 bandes', style: 'silver', cat: 'trt', on: eq.on, knobs: [
@@ -72,22 +76,22 @@ export function pedalList(f, fx, p, small) {
           <small>{b >= 1000 ? b / 1000 + 'k' : b}</small></label>
       ))}</div>] },
     { id: 'phaser', name: 'Phase', sub: 'Six étages', style: 'orange', cat: 'mod', on: f.phaser.on, knobs: [
-      <P key="a" label="Vitesse" value={f.phaser.rate} def={0.3} onChange={fx('phaser', 'rate')} />,
-      <P key="b" label="Dosage" value={f.phaser.mix} def={0.6} onChange={fx('phaser', 'mix')} />] },
+      <PK sz={sz} key="a" label="Vitesse" value={f.phaser.rate} def={0.3} onChange={fx('phaser', 'rate')} />,
+      <PK sz={sz} key="b" label="Dosage" value={f.phaser.mix} def={0.6} onChange={fx('phaser', 'mix')} />] },
     { id: 'chorus', name: 'Chorus', sub: 'Ensemble', style: 'sky', cat: 'mod', on: f.chorus.on, knobs: [
-      <P key="a" label="Vitesse" value={f.chorus.rate} def={0.3} onChange={fx('chorus', 'rate')} />,
-      <P key="b" label="Dosage" value={f.chorus.mix} def={0.5} onChange={fx('chorus', 'mix')} />] },
+      <PK sz={sz} key="a" label="Vitesse" value={f.chorus.rate} def={0.3} onChange={fx('chorus', 'rate')} />,
+      <PK sz={sz} key="b" label="Dosage" value={f.chorus.mix} def={0.5} onChange={fx('chorus', 'mix')} />] },
     { id: 'trem', name: 'Trémolo', sub: 'Volume ondulant', style: 'purple', cat: 'mod', on: tr.on, knobs: [
-      <P key="a" label="Vitesse" value={tr.rate} def={0.4} fmt={(v) => (1 + v * 11).toFixed(1) + ' Hz'} onChange={fx('trem', 'rate')} />,
-      <P key="b" label="Profond." value={tr.depth} def={0.5} onChange={fx('trem', 'depth')} />] },
+      <PK sz={sz} key="a" label="Vitesse" value={tr.rate} def={0.4} fmt={(v) => (1 + v * 11).toFixed(1) + ' Hz'} onChange={fx('trem', 'rate')} />,
+      <PK sz={sz} key="b" label="Profond." value={tr.depth} def={0.5} onChange={fx('trem', 'depth')} />] },
     { id: 'delay', name: 'Echo', sub: 'Delay', style: 'steel', cat: 'spa', on: f.delay.on, knobs: [
-      <P key="a" label="Temps" value={f.delay.time} min={0.05} max={1.5} def={0.375} fmt={(v) => Math.round(v * 1000)} onChange={fx('delay', 'time')} />,
-      <P key="b" label="Répét." value={f.delay.fb} max={0.85} def={0.3} onChange={fx('delay', 'fb')} />,
-      <P key="c" label="Dosage" value={f.delay.mix} def={0.25} onChange={fx('delay', 'mix')} />,
+      <PK sz={sz} key="a" label="Temps" value={f.delay.time} min={0.05} max={1.5} def={0.375} fmt={(v) => Math.round(v * 1000)} onChange={fx('delay', 'time')} />,
+      <PK sz={sz} key="b" label="Répét." value={f.delay.fb} max={0.85} def={0.3} onChange={fx('delay', 'fb')} />,
+      <PK sz={sz} key="c" label="Dosage" value={f.delay.mix} def={0.25} onChange={fx('delay', 'mix')} />,
       <div key="d" className="sync">{[['1/4', 1], ['1/8', 0.5], ['1/8.', 0.75], ['1/16', 0.25]].map(([n, b]) => <button type="button" key={n} onClick={() => fx('delay', 'time')(Math.min(1.5, (60 / p.bpm) * b))}>{n}</button>)}</div>] },
     { id: 'rev', name: 'Spring', sub: 'Envois', style: 'brown', cat: 'spa', on: f.reverb > 0.001 || (f.dsend ?? 0) > 0.001, toggle: () => fx('reverb')(f.reverb > 0.001 ? 0 : 0.2), knobs: [
-      <P key="a" label="Réverb" value={f.reverb} def={0.15} fmt={pct} onChange={fx('reverb')} />,
-      <P key="b" label="Delay" value={f.dsend ?? 0} def={0} fmt={pct} onChange={fx('dsend')} />] },
+      <PK sz={sz} key="a" label="Réverb" value={f.reverb} def={0.15} fmt={pct} onChange={fx('reverb')} />,
+      <PK sz={sz} key="b" label="Delay" value={f.dsend ?? 0} def={0} fmt={pct} onChange={fx('dsend')} />] },
   ];
   const mk = (d) => (
     <Pedal key={d.id} id={d.id} name={d.name} sub={d.sub} style={d.style} cat={d.cat} on={d.on} toggle={d.toggle ?? (() => fx(d.id, 'on')(!d.on))}>{d.knobs}</Pedal>
@@ -141,6 +145,7 @@ export const CatLegend = () => (
   <div className="cat-legend">{Object.entries(CATS).map(([k, n]) => <span key={k} className={'cl-' + k}>{n}</span>)}</div>
 );
 
+
 const Cable = () => (
   <svg className="cable" viewBox="0 0 70 90" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 34 C 18 34, 16 80, 35 80 S 52 34, 70 34" />
@@ -172,7 +177,6 @@ export default function FxBoard({ t, setT, p, lv, snaps, setSnaps }) {
     amp('model')(next);
   };
   const spk = m ? speakers(f.amp, m) : { n: 0, label: '' };
-  const K = (props) => <Knob kind={look.knob} ink={look.ink} size={52} {...props} />;
   const pl = pedalList(f, fx, p, false);
   const sgn = (v) => ten(v);
   return (
@@ -188,12 +192,12 @@ export default function FxBoard({ t, setT, p, lv, snaps, setSnaps }) {
           <div className={'head-panel ' + look.panel}>
             {ampOn && m ? (
               <>
-                {m.look !== 'acoustic' && <K label="Gain" value={f.amp.gain} def={0.3} fmt={sgn} onChange={amp('gain')} />}
-                <K label="Graves" value={f.amp.bass} def={0.5} fmt={sgn} onChange={amp('bass')} />
-                <K label="Médiums" value={f.amp.mid} def={0.5} fmt={sgn} onChange={amp('mid')} />
-                <K label="Aigus" value={f.amp.treble} def={0.6} fmt={sgn} onChange={amp('treble')} />
-                {m.look !== 'acoustic' && <K label="Présence" value={f.amp.presence} def={0.5} fmt={sgn} onChange={amp('presence')} />}
-                <K label="Volume" value={t.vol} max={1.2} def={0.8} fmt={(v) => (v <= 0.0001 ? '−∞' : (20 * Math.log10(v)).toFixed(1)) + ' dB'} onChange={(v) => setT({ vol: v })} />
+                {m.look !== 'acoustic' && <AK look={look} sz={52} label="Gain" value={f.amp.gain} def={0.3} fmt={sgn} onChange={amp('gain')} />}
+                <AK look={look} sz={52} label="Graves" value={f.amp.bass} def={0.5} fmt={sgn} onChange={amp('bass')} />
+                <AK look={look} sz={52} label="Médiums" value={f.amp.mid} def={0.5} fmt={sgn} onChange={amp('mid')} />
+                <AK look={look} sz={52} label="Aigus" value={f.amp.treble} def={0.6} fmt={sgn} onChange={amp('treble')} />
+                {m.look !== 'acoustic' && <AK look={look} sz={52} label="Présence" value={f.amp.presence} def={0.5} fmt={sgn} onChange={amp('presence')} />}
+                <AK look={look} sz={52} label="Volume" value={t.vol} max={1.2} def={0.8} fmt={(v) => (v <= 0.0001 ? '−∞' : (20 * Math.log10(v)).toFixed(1)) + ' dB'} onChange={(v) => setT({ vol: v })} />
                 <span className="head-jewel" aria-hidden="true" />
               </>
             ) : <p className="head-none">Pas d’ampli : la guitare passe en son direct. Clique sur ▶ pour en choisir un.</p>}
@@ -274,7 +278,6 @@ export function FxColumn({ t, setT, p, upd }) {
   const ampOn = f.amp.model !== 'none';
   const step = (d) => { const i = ids.indexOf(f.amp.model); amp('model')(i < 0 ? ids[0] : ids[(i + d + ids.length) % ids.length]); };
   const spk = m ? speakers(f.amp, m) : { n: 0, label: '' };
-  const K = (props) => <Knob kind={look.knob} ink={look.ink} size={40} {...props} />;
   const pl = pedalList(f, fx, p, true);
   return (
     <aside className="fxcol" aria-label={'Effets de ' + t.name}>
@@ -294,11 +297,11 @@ export function FxColumn({ t, setT, p, upd }) {
           </div>
           {ampOn && m ? (
             <div className={'head-panel ' + look.panel}>
-              {m.look !== 'acoustic' && <K label="Gain" value={f.amp.gain} def={0.3} onChange={amp('gain')} />}
-              <K label="Graves" value={f.amp.bass} def={0.5} onChange={amp('bass')} />
-              <K label="Médiums" value={f.amp.mid} def={0.5} onChange={amp('mid')} />
-              <K label="Aigus" value={f.amp.treble} def={0.6} onChange={amp('treble')} />
-              {m.look !== 'acoustic' && <K label="Présence" value={f.amp.presence} def={0.5} onChange={amp('presence')} />}
+              {m.look !== 'acoustic' && <AK look={look} sz={40} label="Gain" value={f.amp.gain} def={0.3} onChange={amp('gain')} />}
+              <AK look={look} sz={40} label="Graves" value={f.amp.bass} def={0.5} onChange={amp('bass')} />
+              <AK look={look} sz={40} label="Médiums" value={f.amp.mid} def={0.5} onChange={amp('mid')} />
+              <AK look={look} sz={40} label="Aigus" value={f.amp.treble} def={0.6} onChange={amp('treble')} />
+              {m.look !== 'acoustic' && <AK look={look} sz={40} label="Présence" value={f.amp.presence} def={0.5} onChange={amp('presence')} />}
               <span className="head-jewel" aria-hidden="true" />
             </div>
           ) : <p className="head-none light">Son direct (sans ampli)</p>}
