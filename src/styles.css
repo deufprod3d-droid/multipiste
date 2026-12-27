@@ -226,3 +226,42 @@ input[type=text], input[type=number] { background: #0e0f11; border: 1px solid va
 .fader { width: 48px; }
 .vmeter span.clip { background: linear-gradient(#ff3b30 0 8%, #f2b233 8% 25%, #3ee06a 25%); }
 .vmeter { position: relative; }
+
+/* édition des prises */
+.clip .fades { position: absolute; left: 0; top: 0; pointer-events: none; }
+.clip .fades path { fill: #00000059; }
+.clip .edge { position: absolute; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 2; }
+.clip .edge.l { left: 0; } .clip .edge.r { right: 0; }
+.clip .edge:hover { background: #ffffff40; }
+.clip .fh { position: absolute; top: 0; width: 10px; height: 10px; background: #fff; border: 1px solid #000; border-radius: 2px; cursor: ew-resize; z-index: 3; opacity: 0; }
+.clip:hover .fh, .clip.sel .fh { opacity: .9; }
+.clipbar { gap: 10px; flex-wrap: wrap; }
+.clipbar .knob { width: 74px; }
+.clipbar .knob-label { font-size: 9px; }
+/* automation */
+.autolane { position: absolute; left: 0; top: 0; z-index: 4; cursor: crosshair; background: #00000026; }
+.autolane polyline { fill: none; stroke: #ffe066; stroke-width: 2; filter: drop-shadow(0 0 3px #000); }
+.autolane circle { fill: #ffe066; stroke: #000; cursor: grab; }
+.autolane text { fill: #ffe066cc; font-size: 10.5px; pointer-events: none; }
+.autolane.write { background: #ff3b3022; }
+.autolane.write polyline { stroke: #ff7a66; }
+.b-a.on { background: #ffe066; color: #1a1505; border-color: #ffe066; }
+.b-w.on { background: #ff7a66; color: #1a0705; border-color: #ff7a66; }
+.tbtns .b-a { width: auto; min-width: 26px; padding: 0 4px; }
+/* bus */
+.strip.bus { width: 96px; }
+.bus-ctl { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 120px; }
+.bus-ctl select { width: 100%; font-size: 11px; }
+.autolane text { font-size: 10px; }
+.body { grid-template-columns: 250px 1fr; }
+.strip { width: 80px; padding: 8px 4px; }
+.strip .knob { width: 46px; }
+.strip.bus { width: 86px; }
+.strip.master { width: 98px; }
+.mastering { width: 204px; }
+.fader { width: 44px; }
+.fader-scale { width: 18px; }
+.strip-btns { gap: 2px; }
+.strip-btns button { width: 22px; height: 20px; font-size: 10px; }
+.strip-name { font-size: 10.5px; padding: 4px 1px; letter-spacing: -.02em; }
+.bus-ctl select { font-size: 10px; padding: 2px; }

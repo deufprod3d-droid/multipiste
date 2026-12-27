@@ -10,9 +10,10 @@ export const defaultFx = () => ({
   chorus: { on: false, rate: 0.3, mix: 0.5 },
   delay: { on: false, time: 0.375, fb: 0.3, mix: 0.25 },
   reverb: 0.15,
+  dsend: 0,
 });
-export const newTrack = (i) => ({ id: 't' + (i + 1) + '-' + Date.now().toString(36), name: 'Guitare ' + (i + 1), color: COLORS[i % 8], vol: 0.8, pan: 0, mute: false, solo: false, arm: i === 0, clips: [], fx: defaultFx() });
-export const newProject = () => ({ name: 'Mon morceau', bpm: 100, beats: 4, click: true, countIn: true, monitor: true, snap: true, master: 0.9, reverb: 'hall-bal', mastering: { on: false, low: 1, mid: 0, high: 1.5, comp: 0.3, gain: 3, ceiling: -1, preset: 'off' }, tracks: Array.from({ length: 8 }, (_, i) => newTrack(i)) });
+export const newTrack = (i) => ({ id: 't' + (i + 1) + '-' + Date.now().toString(36), name: 'Guitare ' + (i + 1), color: COLORS[i % 8], vol: 0.8, pan: 0, mute: false, solo: false, arm: i === 0, clips: [], fx: defaultFx(), auto: { vol: [], pan: [] }, autoRead: true, autoWrite: null, show: null });
+export const newProject = () => ({ name: 'Mon morceau', bpm: 100, beats: 4, click: true, countIn: true, monitor: true, snap: true, master: 0.9, reverb: 'hall-bal', buses: { rev: { ret: 1, mute: false }, dly: { div: 0.75, fb: 0.35, ret: 0.8, mute: false } }, mastering: { on: false, low: 1, mid: 0, high: 1.5, comp: 0.3, gain: 3, ceiling: -1, preset: 'off' }, tracks: Array.from({ length: 8 }, (_, i) => newTrack(i)) });
 
 // ---------- IndexedDB ----------
 let dbp = null;
@@ -39,7 +40,7 @@ async function tx(store, mode, fn) {
 
 // réglages (sans le son) : rapide, appelé à chaque changement
 export function saveMeta(p) {
-  const meta = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map(({ id, start }) => ({ id, start })) })) };
+  const meta = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map(({ buffer, ...rest }) => rest) })) };
   return tx('kv', 'readwrite', (s) => s.put(meta, 'project')).catch(() => {});
 }
 // son d'une prise : une seule fois, à l'enregistrement
@@ -51,19 +52,25 @@ export async function loadProject() {
     const meta = await tx('kv', 'readonly', (s) => s.get('project'));
     if (!meta) return null;
     const c = ctx();
+    const bufs = new Map();
     for (const t of meta.tracks) {
       t.fx = { ...defaultFx(), ...t.fx };
+      t.auto = { vol: [], pan: [], ...t.auto };
+      if (t.autoRead == null) t.autoRead = true;
       const clips = [];
       for (const cl of t.clips) {
-        const a = await tx('audio', 'readonly', (s) => s.get(cl.id));
-        if (!a) continue;
-        const b = c.createBuffer(1, a.data.length, a.sr);
-        b.copyToChannel(a.data, 0);
-        clips.push({ ...cl, buffer: b });
+        const aid = cl.aid ?? cl.id;
+        if (!bufs.has(aid)) {
+          const a = await tx('audio', 'readonly', (s) => s.get(aid));
+          if (a) { const b = c.createBuffer(1, a.data.length, a.sr); b.copyToChannel(a.data, 0); bufs.set(aid, b); } else bufs.set(aid, null);
+        }
+        const b = bufs.get(aid);
+        if (!b) continue;
+        clips.push({ offset: 0, len: b.duration, gain: 1, fin: 0, fout: 0, ...cl, aid, buffer: b });
       }
       t.clips = clips;
     }
     const base = newProject();
-    return { ...base, ...meta, mastering: { ...base.mastering, ...meta.mastering } };
+    return { ...base, ...meta, buses: { ...base.buses, ...meta.buses }, mastering: { ...base.mastering, ...meta.mastering } };
   } catch { return null; }
 }

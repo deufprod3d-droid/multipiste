@@ -31,7 +31,7 @@ function peaksOf(buf, perSec = 200) {
   peaksCache.set(buf, p);
   return p;
 }
-function Wave({ buf, w, h, color }) {
+function Wave({ buf, offset = 0, len, w, h, color }) {
   const ref = useRef(null);
   useEffect(() => {
     const cv = ref.current; if (!cv) return;
@@ -42,11 +42,11 @@ function Wave({ buf, w, h, color }) {
     g.fillStyle = color;
     const mid = h / 2; const k = (h / 2 - 2) / Math.max(p.mx, 0.05);
     for (let x = 0; x < w; x++) {
-      const i = Math.floor((x / w) * p.v.length);
+      const i = Math.min(p.v.length - 1, Math.floor((offset + (x / w) * (len ?? buf.duration)) * p.perSec));
       const a = Math.max(0.5, p.v[i] * k);
       g.fillRect(x, mid - a, 1, a * 2);
     }
-  }, [buf, w, h, color]);
+  }, [buf, offset, len, w, h, color]);
   return <canvas ref={ref} style={{ width: w, height: h }} />;
 }
 
@@ -195,8 +195,9 @@ function Inspector({ t, setT, p, upd }) {
           ))}
         </div>
       </Slot>
-      <h4>Envoi</h4>
+      <h4>Envois vers les bus · sortie</h4>
       <div className="slot on"><div className="slot-body">
+        <Knob id="k-dly" label="Delay" cap={CAP.time} value={f.dsend ?? 0} def={0} fmt={pct} onChange={fx('dsend')} />
         <Knob id="k-rev" label="Réverb" cap={CAP.send} value={f.reverb} def={0.15} fmt={pct} onChange={fx('reverb')} />
         <Knob label="Pan" cap={CAP.pan} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G ' : 'D ') + Math.round(Math.abs(v) * 100))} onChange={(v) => setT({ pan: v })} />
         <Knob label="Volume" cap={CAP.vol} value={t.vol} max={1.2} def={0.8} fmt={(v) => db(v) + ' dB'} onChange={(v) => setT({ vol: v })} />
@@ -248,6 +249,23 @@ function Mastering({ p, upd, lv }) {
 }
 
 // ---------- Console de mixage ----------
+function BusStrip({ name, color, bus, lv, set, children }) {
+  return (
+    <div className="strip bus" style={{ '--c': color }}>
+      <div className="bus-ctl">{children}</div>
+      <div className="strip-btns">
+        <button type="button" className={'b-m' + (bus.mute ? ' on' : '')} aria-pressed={bus.mute} onClick={() => set({ mute: !bus.mute })} aria-label={'Muet ' + name}>M</button>
+      </div>
+      <div className="strip-fader">
+        <Fader value={bus.ret} label={'Retour ' + name} onChange={(v) => set({ ret: v })} />
+        <Meter v={lv ?? 0} />
+      </div>
+      <b className="strip-db">{db(bus.ret)}</b>
+      <div className="strip-name" style={{ '--c': color }}>{name}</div>
+    </div>
+  );
+}
+
 const SCALE = [['+6', 1.2], ['0', 1], ['−6', 0.5], ['−12', 0.25], ['−24', 0.063], ['−∞', 0]];
 function Fader({ id, value, onChange, label }) {
   return (
@@ -277,6 +295,7 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
             })}
           </div>
           <Knob label="Rév." size={40} cap={CAP.send} value={t.fx.reverb} def={0.15} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, reverb: v } })} />
+          <Knob label="Dly" size={40} cap={CAP.time} value={t.fx.dsend ?? 0} def={0} fmt={pct} onChange={(v) => setTrack(t.id, { fx: { ...t.fx, dsend: v } })} />
           <Knob label="Pan" size={40} cap={CAP.pan} value={t.pan} min={-1} max={1} def={0} fmt={(v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G' : 'D') + Math.round(Math.abs(v) * 100))} onChange={(v) => setTrack(t.id, { pan: v })} />
           <div className="strip-btns">
             <button type="button" className={'b-m' + (t.mute ? ' on' : '')} onClick={() => setTrack(t.id, { mute: !t.mute })} aria-pressed={t.mute} aria-label={'Muet ' + t.name}>M</button>
@@ -291,6 +310,17 @@ function Mixer({ p, setTrack, upd, sel, setSel, lv }) {
           <div className="strip-name" style={{ '--c': t.color }}>{t.name}</div>
         </div>
       ))}
+      <BusStrip name="Bus Réverb" color="#f08a24" bus={p.buses.rev} lv={lv?.rev} set={(o) => upd({ buses: { ...p.buses, rev: { ...p.buses.rev, ...o } } })}>
+        <select value={p.reverb} onChange={(e) => upd({ reverb: e.target.value })} aria-label="Type de réverb">
+          {REV_GROUPS.map((g) => <optgroup key={g} label={g}>{REVERBS.filter((r) => r.group === g).map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}</optgroup>)}
+        </select>
+      </BusStrip>
+      <BusStrip name="Bus Delay" color="#e9c63a" bus={p.buses.dly} lv={lv?.dly} set={(o) => upd({ buses: { ...p.buses, dly: { ...p.buses.dly, ...o } } })}>
+        <select value={p.buses.dly.div} onChange={(e) => upd({ buses: { ...p.buses, dly: { ...p.buses.dly, div: +e.target.value } } })} aria-label="Valeur du delay">
+          <option value="1">1/4</option><option value="0.75">1/8 pointée</option><option value="0.5">1/8</option><option value="0.333">1/8 triolet</option><option value="0.25">1/16</option>
+        </select>
+        <Knob label="Répét." size={40} cap={CAP.time} value={p.buses.dly.fb} max={0.85} def={0.35} onChange={(v) => upd({ buses: { ...p.buses, dly: { ...p.buses.dly, fb: v } } })} />
+      </BusStrip>
       <div className="strip master">
         <div className="strip-ins"><span className="on">Limiteur</span><span className="on">Réverb</span></div>
         <div className="strip-fader">
@@ -334,10 +364,30 @@ export default function App() {
   useEffect(() => { if (!p) return undefined; const id = setTimeout(() => saveMeta(p), 400); return () => clearTimeout(id); }, [p]);
 
   const upd = (o) => setP((x) => ({ ...x, ...o }));
-  const setTrack = (id, o) => setP((x) => ({
+  const lastW = useRef({});
+  const setTrack = (id, o) => {
+    // mode « Écrire » : pendant la lecture, les mouvements de volume ou de panoramique sont enregistrés
+    if (o && typeof o === 'object' && E.isPlaying()) {
+      const t = pRef.current.tracks.find((x) => x.id === id);
+      const k = t?.autoWrite;
+      if (k && k in o) {
+        const now = E.position();
+        let from = lastW.current[id];
+        if (from == null || now < from || now - from > 1) from = now - 0.05;
+        lastW.current[id] = now;
+        const pts = (t.auto[k] || []).filter(([tt]) => tt <= from || tt > now);
+        pts.push([now, o[k]]);
+        pts.sort((a, b) => a[0] - b[0]);
+        o = { ...o, auto: { ...t.auto, [k]: pts } };
+      }
+    }
+    setTrackRaw(id, o);
+  };
+  const setTrackRaw = (id, o) => setP((x) => ({
     ...x,
     tracks: x.tracks.map((t) => (o === 'arm' ? { ...t, arm: t.id === id ? !t.arm : false } : t.id === id ? { ...t, ...o } : t)),
   }));
+  useEffect(() => { if (!playing) lastW.current = {}; }, [playing]);
 
   // position et vumètres
   useEffect(() => {
@@ -368,7 +418,8 @@ export default function App() {
       if (!r) { setMsg('Prise trop courte : rien n’a été gardé.'); return; }
       const id = 'c' + Date.now().toString(36);
       saveAudio(id, r.buffer);
-      setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === r.track ? { ...t, clips: [...t.clips, { id, start: r.start, buffer: r.buffer }] } : t)) }));
+      const clip = { id, aid: id, start: r.start, buffer: r.buffer, offset: 0, len: r.buffer.duration, gain: 1, fin: 0, fout: 0 };
+      setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === r.track ? { ...t, clips: [...t.clips, clip] } : t)) }));
       setClipSel(id);
     });
   }
@@ -385,15 +436,43 @@ export default function App() {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     setMsg('✓ Mixage téléchargé (fichier WAV).');
   }
+  const allClips = (q) => q.tracks.flatMap((t) => t.clips.map((c) => ({ t, c })));
   function deleteClip(id) {
-    deleteAudio(id);
+    const q = pRef.current;
+    const hit = allClips(q).find(({ c }) => c.id === id);
+    if (!hit) return;
+    // le son n'est effacé que si plus aucune prise ne s'en sert
+    if (!allClips(q).some(({ c }) => c.id !== id && c.aid === hit.c.aid)) deleteAudio(hit.c.aid);
     setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.id !== id) })) }));
     setClipSel(null);
+  }
+  const updClip = (id, o) => setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.id === id ? { ...c, ...(typeof o === 'function' ? o(c) : o) } : c)) })) }));
+  const newId = () => 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  // couper la prise choisie au niveau du curseur
+  function splitClip(id = clipSel) {
+    const at = E.position();
+    const hit = allClips(pRef.current).find(({ c }) => c.id === id);
+    if (!hit) return;
+    const { t, c } = hit;
+    const cut = at - c.start;
+    if (cut <= 0.02 || cut >= c.len - 0.02) { setMsg('Place le curseur à l’intérieur de la prise pour la couper.'); return; }
+    const a = { ...c, len: cut, fout: 0 };
+    const b = { ...c, id: newId(), start: at, offset: (c.offset || 0) + cut, len: c.len - cut, fin: 0 };
+    setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: tt.clips.flatMap((cc) => (cc.id === c.id ? [a, b] : [cc])) })) }));
+    setClipSel(b.id);
+  }
+  function duplicateClip(id = clipSel) {
+    const hit = allClips(pRef.current).find(({ c }) => c.id === id);
+    if (!hit) return;
+    const { t, c } = hit;
+    const d = { ...c, id: newId(), start: c.start + c.len };
+    setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: [...tt.clips, d] })) }));
+    setClipSel(d.id);
   }
   function newSong() {
     if (!confirm('Commencer un nouveau morceau ? Les prises actuelles seront effacées.')) return;
     E.stop();
-    p.tracks.forEach((t) => { t.clips.forEach((c) => deleteAudio(c.id)); E.removeTrackChain(t.id); });
+    p.tracks.forEach((t) => { t.clips.forEach((c) => deleteAudio(c.aid)); E.removeTrackChain(t.id); });
     const q = newProject(); setP(q); setSel(q.tracks[0].id); E.locate(0);
   }
 
@@ -406,6 +485,8 @@ export default function App() {
       else if (e.key === 'r' || e.key === 'R' || e.key === '*') toggleRec();
       else if (e.key === 'Home' || e.key === ',') toStart();
       else if ((e.key === 'Delete' || e.key === 'Backspace') && clipSel) deleteClip(clipSel);
+      else if ((e.key === 'd' || e.key === 'D') && (e.ctrlKey || e.metaKey) && clipSel) { e.preventDefault(); duplicateClip(); }
+      else if ((e.key === 'x' || e.key === 'X') && clipSel) splitClip();
       else if (e.key === 'c' || e.key === 'C') upd({ click: !pRef.current.click });
       else if (e.key === 'Tab') { e.preventDefault(); setView((v) => (v === 'arrange' ? 'mixer' : 'arrange')); }
     };
@@ -418,7 +499,7 @@ export default function App() {
   const bars = useMemo(() => {
     if (!p) return BARS;
     let end = 0;
-    for (const t of p.tracks) for (const c of t.clips) end = Math.max(end, c.start + c.buffer.duration);
+    for (const t of p.tracks) for (const c of t.clips) end = Math.max(end, c.start + c.len);
     return Math.max(BARS, Math.ceil(end / (beat * p.beats)) + 8);
   }, [p, beat]);
   if (!p) return <div className="loading">Chargement…</div>;
@@ -429,18 +510,50 @@ export default function App() {
   const snapS = (s) => (p.snap ? Math.round(s / (beat / 2)) * (beat / 2) : s);
 
   // déplacement d'une prise
-  function dragClip(e, t, c) {
+  // mode : move (déplacer), left / right (raccourcir), fin / fout (fondus)
+  function dragClip(e, t, c, mode = 'move') {
     e.stopPropagation();
     setClipSel(c.id); setSel(t.id);
-    const x0 = e.clientX; const s0 = c.start;
+    const x0 = e.clientX;
     const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const full = c.buffer.duration;
     const move = (ev) => {
-      const s = Math.max(0, snapS(s0 + (ev.clientX - x0) / pxs));
-      setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: tt.clips.map((cc) => (cc.id === c.id ? { ...cc, start: s } : cc)) })) }));
+      const d = (ev.clientX - x0) / pxs;
+      if (mode === 'move') updClip(c.id, { start: Math.max(0, snapS(c.start + d)) });
+      else if (mode === 'right') updClip(c.id, { len: Math.max(0.05, Math.min(full - (c.offset || 0), c.len + d)) });
+      else if (mode === 'left') {
+        const dd = Math.max(-(c.offset || 0), Math.min(c.len - 0.05, d));
+        updClip(c.id, { start: c.start + dd, offset: (c.offset || 0) + dd, len: c.len - dd });
+      } else if (mode === 'fin') updClip(c.id, { fin: Math.max(0, Math.min(c.len, (c.fin || 0) + d)) });
+      else if (mode === 'fout') updClip(c.id, { fout: Math.max(0, Math.min(c.len, (c.fout || 0) - d)) });
     };
     const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
     el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
   }
+  const AUTO = { vol: [0, 1.2, (v) => db(v) + ' dB'], pan: [-1, 1, (v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'G ' : 'D ') + Math.round(Math.abs(v) * 100))] };
+  function autoEdit(e, t) {
+    e.stopPropagation();
+    const k = t.show;
+    const [lo, hi] = AUTO[k];
+    const box = e.currentTarget.getBoundingClientRect();
+    const at = (ev) => [Math.max(0, (ev.clientX - box.left) / pxs), Math.min(hi, Math.max(lo, lo + (1 - (ev.clientY - box.top) / box.height) * (hi - lo)))];
+    const pts = [...(t.auto[k] || [])];
+    const hitR = 7 / pxs;
+    let idx = pts.findIndex(([tt, vv]) => Math.abs(tt - at(e)[0]) < hitR && Math.abs((vv - at(e)[1]) / (hi - lo)) < 0.12);
+    if (idx < 0) { pts.push(at(e)); pts.sort((a, b) => a[0] - b[0]); idx = pts.findIndex((q) => q[0] === at(e)[0]); }
+    if (e.detail === 2 && idx >= 0) { pts.splice(idx, 1); setTrackRaw(t.id, { auto: { ...t.auto, [k]: pts } }); return; }
+    setTrackRaw(t.id, { auto: { ...t.auto, [k]: [...pts] } });
+    const el = e.currentTarget; el.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const [tt, vv] = at(ev);
+      const prev = pts[idx - 1]?.[0] ?? 0; const next = pts[idx + 1]?.[0] ?? Infinity;
+      pts[idx] = [Math.min(next - 0.001, Math.max(prev + 0.001, tt)), vv];
+      setTrackRaw(t.id, { auto: { ...t.auto, [k]: [...pts] } });
+    };
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+  }
+
   function seek(e) {
     const r = lane.current.getBoundingClientRect();
     const s = Math.max(0, (e.clientX - r.left) / pxs);
@@ -520,19 +633,50 @@ export default function App() {
                         <button type="button" id={'arm-' + i} className={'b-r' + (t.arm ? ' on' : '')} aria-pressed={t.arm} title="Armer pour enregistrer" onClick={() => setTrack(t.id, 'arm')}>●</button>
                         <button type="button" id={'mute-' + i} className={'b-m' + (t.mute ? ' on' : '')} aria-pressed={t.mute} title="Muet" onClick={() => setTrack(t.id, { mute: !t.mute })}>M</button>
                         <button type="button" id={'solo-' + i} className={'b-s' + (t.solo ? ' on' : '')} aria-pressed={t.solo} title="Solo" onClick={() => setTrack(t.id, { solo: !t.solo })}>S</button>
+                        <button type="button" id={'auto-' + i} className={'b-a' + (t.show ? ' on' : '')} title="Afficher l’automation (volume, puis panoramique)"
+                          onClick={() => setTrackRaw(t.id, { show: t.show === null || t.show === undefined ? 'vol' : t.show === 'vol' ? 'pan' : null, autoWrite: null })}>{t.show === 'pan' ? 'Pan' : 'A'}</button>
+                        {t.show && <button type="button" id={'write-' + i} className={'b-w' + (t.autoWrite ? ' on' : '')} title="Écrire : enregistre tes mouvements pendant la lecture"
+                          onClick={() => setTrackRaw(t.id, { autoWrite: t.autoWrite ? null : t.show })}>W</button>}
                         <span className="fxbadge" title="Effets actifs">{[t.fx.comp.on && 'C', t.fx.drive.on && 'OD', t.fx.amp.model !== 'none' && MODELS[t.fx.amp.model].name, t.fx.phaser.on && 'Ph', t.fx.chorus.on && 'Ch', t.fx.delay.on && 'Dl'].filter(Boolean).join(' · ')}</span>
                       </div>
                       <input type="range" className="hvol" min="0" max="1.2" step="0.01" value={t.vol} onChange={(e) => setTrack(t.id, { vol: +e.target.value })} aria-label={'Volume ' + t.name} />
                       <div className="hmeter"><span style={{ width: Math.min(100, Math.max(0, (20 * Math.log10((lv?.tracks[t.id] ?? 0) + 1e-6) + 48) / 48 * 100)) + '%' }} /></div>
                     </div>
                     <div className="lane" style={{ width, backgroundSize: `${zoom}px 100%, ${zoom * p.beats}px 100%` }} onPointerDown={(e) => { setSel(t.id); setClipSel(null); seek(e); }}>
-                      {t.clips.map((c) => (
-                        <div key={c.id} className={'clip' + (clipSel === c.id ? ' sel' : '')} style={{ left: c.start * pxs, width: c.buffer.duration * pxs }}
-                          onPointerDown={(e) => dragClip(e, t, c)} title="Glisser pour déplacer · Suppr pour effacer">
-                          <span className="clip-name">{t.name}</span>
-                          <Wave buf={c.buffer} w={Math.max(2, Math.round(c.buffer.duration * pxs))} h={ROW - 22} color="rgba(0,0,0,.55)" />
-                        </div>
-                      ))}
+                      {t.clips.map((c) => {
+                        const w = Math.max(2, Math.round(c.len * pxs));
+                        const fi = (c.fin || 0) * pxs; const fo = (c.fout || 0) * pxs;
+                        return (
+                          <div key={c.id} className={'clip' + (clipSel === c.id ? ' sel' : '')} style={{ left: c.start * pxs, width: c.len * pxs }}
+                            onPointerDown={(e) => dragClip(e, t, c)} title="Glisser pour déplacer · bords : raccourcir · coins du haut : fondus">
+                            <span className="clip-name">{t.name}{c.gain && Math.abs(c.gain - 1) > 0.01 ? ` (${db(c.gain)} dB)` : ''}</span>
+                            <Wave buf={c.buffer} offset={c.offset || 0} len={c.len} w={w} h={ROW - 22} color="rgba(0,0,0,.55)" />
+                            <svg className="fades" width={w} height={ROW - 8} aria-hidden="true">
+                              {fi > 1 && <path d={`M0 ${ROW - 8} L${fi} 0 L0 0 Z`} />}
+                              {fo > 1 && <path d={`M${w} ${ROW - 8} L${w - fo} 0 L${w} 0 Z`} />}
+                            </svg>
+                            <i className="edge l" onPointerDown={(e) => dragClip(e, t, c, 'left')} />
+                            <i className="edge r" onPointerDown={(e) => dragClip(e, t, c, 'right')} />
+                            <i className="fh in" style={{ left: Math.max(0, fi - 5) }} onPointerDown={(e) => dragClip(e, t, c, 'fin')} title="Fondu d’entrée" />
+                            <i className="fh out" style={{ right: Math.max(0, fo - 5) }} onPointerDown={(e) => dragClip(e, t, c, 'fout')} title="Fondu de sortie" />
+                          </div>
+                        );
+                      })}
+                      {t.show && (() => {
+                        const [lo, hi, fmt] = AUTO[t.show];
+                        const pts = t.auto[t.show] || [];
+                        const h = ROW - 2;
+                        const y = (v) => (1 - (v - lo) / (hi - lo)) * h;
+                        const base = t.show === 'vol' ? t.vol : t.pan;
+                        const line = pts.length ? [[0, pts[0][1]], ...pts, [width / pxs, pts[pts.length - 1][1]]] : [[0, base], [width / pxs, base]];
+                        return (
+                          <svg className={'autolane' + (t.autoWrite ? ' write' : '')} width={width} height={h} onPointerDown={(e) => autoEdit(e, t)}>
+                            <polyline points={line.map(([tt, vv]) => `${tt * pxs},${y(vv)}`).join(' ')} />
+                            {pts.map(([tt, vv], i) => <circle key={i} cx={tt * pxs} cy={y(vv)} r="5"><title>{fmt(vv)}</title></circle>)}
+                            <text x="8" y={h - 6}>{t.show === 'vol' ? 'Volume' : 'Panoramique'} · clic : ajouter un point · double-clic : l’effacer{t.autoWrite ? ' · ÉCRITURE : bouge le fader pendant la lecture' : ''}</text>
+                          </svg>
+                        );
+                      })()}
                       {rec && t.arm && E.position() > 0 && (
                         <div className="clip recording" style={{ left: 0, width: 0 }} />
                       )}
@@ -542,10 +686,25 @@ export default function App() {
                 <div className="playhead" style={{ left: HEAD + pos * pxs }} />
               </div>
             </div>
-            <footer className="hint">
-              Espace : lecture/stop · R : enregistrer · Début : retour au début · C : métronome · Suppr : effacer la prise choisie · Tab : console
-              {clipSel && <button type="button" onClick={() => deleteClip(clipSel)}>🗑 Effacer la prise</button>}
-            </footer>
+            {(() => {
+              const hit = allClips(p).find(({ c }) => c.id === clipSel);
+              if (!hit) return (
+                <footer className="hint">Espace : lecture/stop · R : enregistrer · Début : retour au début · C : métronome · X : couper la prise au curseur · Ctrl+D : dupliquer · Suppr : effacer · Tab : console</footer>
+              );
+              const c = hit.c;
+              return (
+                <footer className="hint clipbar">
+                  <b style={{ color: hit.t.color }}>Prise : {hit.t.name}</b>
+                  <button type="button" id="clip-split" onClick={() => splitClip()}>✂ Couper au curseur (X)</button>
+                  <button type="button" id="clip-dup" onClick={() => duplicateClip()}>⧉ Dupliquer (Ctrl+D)</button>
+                  <Knob id="clip-gain" label="Volume prise" size={32} cap={CAP.vol} value={20 * Math.log10(c.gain ?? 1)} min={-24} max={12} step={0.5} def={0} fmt={(v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB'} onChange={(v) => updClip(c.id, { gain: 10 ** (v / 20) })} />
+                  <Knob label="Fondu entrée" size={32} cap={CAP.time} value={c.fin || 0} max={Math.min(5, c.len)} step={0.01} def={0} fmt={(v) => v.toFixed(2) + ' s'} onChange={(v) => updClip(c.id, { fin: v })} />
+                  <Knob label="Fondu sortie" size={32} cap={CAP.time} value={c.fout || 0} max={Math.min(5, c.len)} step={0.01} def={0} fmt={(v) => v.toFixed(2) + ' s'} onChange={(v) => updClip(c.id, { fout: v })} />
+                  <button type="button" id="clip-del" onClick={() => deleteClip(clipSel)}>🗑 Effacer (Suppr)</button>
+                  <span className="muted">Deux prises qui se chevauchent se fondent automatiquement.</span>
+                </footer>
+              );
+            })()}
           </section>
         ) : (
           <section className="mixer-wrap">

@@ -67,7 +67,7 @@ function stage(c, first, last) {
 
 // compresseur → overdrive → ampli → phaser → chorus → delay → panoramique → volume → mute → sortie ;
 // envoi réverb après le volume
-function makeChain(c, dest, revBus) {
+function makeChain(c, dest, revBus, dlyBus) {
   const input = c.createGain();
   // compresseur
   const cp = c.createDynamicsCompressor(); cp.ratio.value = 6; cp.attack.value = 0.005; cp.release.value = 0.2;
@@ -116,10 +116,30 @@ function makeChain(c, dest, revBus) {
   const send = c.createGain(); send.gain.value = 0;
   dlOut.connect(pan).connect(fader).connect(mute).connect(dest);
   mute.connect(send).connect(revBus);
+  const dsend = c.createGain(); dsend.gain.value = 0;
+  mute.connect(dsend).connect(dlyBus);
   const meter = c.createAnalyser(); meter.fftSize = 512; mute.connect(meter);
   let ampKey = null;
+  let autoBusy = null;
   return {
-    input, meter,
+    input, meter, fader, pan,
+    // programme les courbes d'automation (temps du morceau → temps audio)
+    automate(t, t0, pos0, now) {
+      autoBusy = {};
+      for (const [k, param, lo, hi] of [['vol', fader.gain, 0, 1.2], ['pan', pan.pan, -1, 1]]) {
+        const pts = autoPoints(t, k);
+        if (!pts) continue;
+        autoBusy[k] = true;
+        param.cancelScheduledValues(now);
+        param.setValueAtTime(Math.min(hi, Math.max(lo, valueAt(pts, pos0))), t0);
+        for (const [tt, vv] of pts) if (tt > pos0) param.linearRampToValueAtTime(vv, t0 + (tt - pos0));
+      }
+    },
+    release(t) {
+      autoBusy = null;
+      const now = c.currentTime;
+      for (const [param, v] of [[fader.gain, t.vol], [pan.pan, t.pan]]) { param.cancelScheduledValues(now); param.setTargetAtTime(v, now, 0.02); }
+    },
     set(t, audible) {
       const f = t.fx;
       comp.set(f.comp.on); cp.threshold.value = f.comp.th;
@@ -147,8 +167,10 @@ function makeChain(c, dest, revBus) {
       smooth(dl.delayTime, d.time, c); smooth(fb.gain, d.fb, c);
       smooth(dlWet.gain, d.on ? d.mix : 0, c);
       smooth(send.gain, t.fx.reverb, c);
-      smooth(pan.pan, t.pan, c);
-      smooth(fader.gain, t.vol, c);
+      smooth(dsend.gain, t.fx.dsend ?? 0, c);
+      // un paramètre automatisé suit sa courbe pendant la lecture
+      if (!(autoBusy && autoBusy.pan)) smooth(pan.pan, t.pan, c);
+      if (!(autoBusy && autoBusy.vol)) smooth(fader.gain, t.vol, c);
       smooth(mute.gain, audible ? 1 : 0, c);
     },
     // pour l'export : attendre que le baffle soit chargé
@@ -184,6 +206,18 @@ function makeBuses(c, out) {
   const revIn = c.createGain();
   const revOut = c.createGain();
   revIn.connect(rev).connect(revOut).connect(master);
+  // bus delay stéréo « ping-pong », calé sur le tempo
+  const dlyIn = c.createGain(); const dlyOut = c.createGain();
+  const dL = c.createDelay(3); const dR = c.createDelay(3);
+  const fbL = c.createGain(); const fbR = c.createGain();
+  const dLp = c.createBiquadFilter(); dLp.type = 'lowpass'; dLp.frequency.value = 5000;
+  const merge = c.createChannelMerger(2);
+  dlyIn.connect(dLp).connect(dL);
+  dL.connect(fbL).connect(dR); dR.connect(fbR).connect(dL);
+  dL.connect(merge, 0, 0); dR.connect(merge, 0, 1);
+  merge.connect(dlyOut).connect(master);
+  const revAn = c.createAnalyser(); revAn.fftSize = 512; revOut.connect(revAn);
+  const dlyAn = c.createAnalyser(); dlyAn.fftSize = 512; dlyOut.connect(dlyAn);
   const mastering = (m, now = true) => {
     const on = m?.on;
     const v = (param, x) => (now ? param.setTargetAtTime(x, c.currentTime, 0.03) : (param.value = x));
@@ -192,7 +226,16 @@ function makeBuses(c, out) {
     v(makeup.gain, on ? 10 ** (m.gain / 20) : 1);
     v(limiter.threshold, on ? m.ceiling : -1);
   };
-  return { master, limiter, rev, revIn, revOut, mastering, glue };
+  const buses = (p, now = true) => {
+    const v = (param, x) => (now ? param.setTargetAtTime(x, c.currentTime, 0.03) : (param.value = x));
+    const bs = p.buses;
+    const d = (60 / p.bpm) * bs.dly.div;
+    v(dL.delayTime, d); v(dR.delayTime, d);
+    v(fbL.gain, bs.dly.fb); v(fbR.gain, bs.dly.fb);
+    v(dlyOut.gain, bs.dly.mute ? 0 : bs.dly.ret);
+    v(revOut.gain, bs.rev.mute ? 0 : bs.rev.ret * (REV[p.reverb]?.gain ?? 1));
+  };
+  return { master, limiter, rev, revIn, revOut, mastering, glue, dlyIn, buses, revAn, dlyAn };
 }
 
 // ---------- Initialisation ----------
@@ -275,7 +318,53 @@ export function levels() {
   let sq = 0; for (let i = 0; i < rbuf.length; i++) sq += rbuf[i] * rbuf[i];
   const r = Math.sqrt(sq / rbuf.length);
   N.loud = r > 1e-4 ? N.loud * 0.97 + (20 * Math.log10(r)) * 0.03 : N.loud;
-  return { input: N.src ? peak(N.inAn) : 0, master: peak(N.mAn), tracks: tr, loud: N.loud, gr: N.glue.reduction };
+  return { input: N.src ? peak(N.inAn) : 0, master: peak(N.mAn), tracks: tr, loud: N.loud, gr: N.glue.reduction, rev: peak(N.revAn), dly: peak(N.dlyAn) };
+}
+
+// ---------- Automation ----------
+// points [temps, valeur] triés ; null si la piste ne lit pas d'automation pour ce paramètre
+export function autoPoints(t, k) {
+  const pts = t.auto?.[k];
+  if (!pts?.length || t.autoRead === false || t.autoWrite === k) return null;
+  return pts;
+}
+export function valueAt(pts, x) {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [t1, v1] = pts[i];
+    if (x <= t1) { const [t0, v0] = pts[i - 1]; return v0 + ((v1 - v0) * (x - t0)) / Math.max(1e-9, t1 - t0); }
+  }
+  return pts[pts.length - 1][1];
+}
+
+// ---------- Prises : fondus, fondus enchaînés ----------
+// longueur des fondus enchaînés automatiques quand deux prises d'une piste se chevauchent
+function crossfades(clips) {
+  const xf = new Map(clips.map((c) => [c.id, { in: 0, out: 0 }]));
+  const s = [...clips].sort((a, b) => a.start - b.start);
+  for (let i = 0; i < s.length - 1; i++) {
+    const a = s[i]; const b = s[i + 1];
+    const ov = Math.min(a.start + a.len, b.start + b.len) - b.start;
+    if (ov > 0) { xf.get(a.id).out = Math.max(xf.get(a.id).out, ov); xf.get(b.id).in = Math.max(xf.get(b.id).in, ov); }
+  }
+  return xf;
+}
+// programme une prise : source → volume de la prise (avec fondus) → piste
+function schedClip(c, input, cl, xf, t0, pos0, out) {
+  const len = cl.len;
+  if (!cl.buffer || cl.start + len <= pos0) return;
+  const local = Math.max(0, pos0 - cl.start);
+  const when = t0 + Math.max(0, cl.start - pos0);
+  const s = c.createBufferSource(); s.buffer = cl.buffer;
+  const g = c.createGain();
+  s.connect(g).connect(input);
+  const fin = Math.min(len, Math.max(cl.fin || 0, xf.in)); const fout = Math.min(len, Math.max(cl.fout || 0, xf.out));
+  const env = (x) => (cl.gain ?? 1) * Math.max(0, Math.min(1, fin > 0 ? x / fin : 1, fout > 0 ? (len - x) / fout : 1));
+  g.gain.setValueAtTime(env(local), when);
+  [fin, len - fout, len].filter((x) => x > local).sort((a, b) => a - b)
+    .forEach((x) => g.gain.linearRampToValueAtTime(env(x), t0 + (cl.start + x - pos0)));
+  s.start(when, (cl.offset || 0) + local, len - local);
+  out?.push(s);
 }
 
 // ---------- Pistes ----------
@@ -285,7 +374,7 @@ export function syncProject(p) {
   const c = ctx();
   const solo = p.tracks.some((t) => t.solo);
   for (const t of p.tracks) {
-    if (!chains.has(t.id)) chains.set(t.id, makeChain(c, N.master, N.revIn));
+    if (!chains.has(t.id)) chains.set(t.id, makeChain(c, N.master, N.revIn, N.dlyIn));
     chains.get(t.id).set(t, solo ? t.solo : !t.mute);
   }
   smooth(N.master.gain, p.master, c);
@@ -295,7 +384,7 @@ export function syncProject(p) {
     const k = p.reverb;
     loadRev(k).then((b) => { if (revKeyNow === k) N.rev.buffer = b; }).catch(() => {});
   }
-  smooth(N.revOut.gain, REV[p.reverb]?.gain ?? 1, c);
+  N.buses(p);
   // écoute de la guitare dans la piste armée (avec ses effets)
   const armed = p.tracks.find((t) => t.arm);
   const to = armed && p.monitor ? chains.get(armed.id) : null;
@@ -334,6 +423,7 @@ function scheduler() {
 function stopSources() {
   for (const s of T.srcs) { try { s.stop(); } catch { /* déjà fini */ } }
   T.srcs = [];
+  for (const t of T.tracks ?? []) chains.get(t.id)?.release(t);
   clearInterval(T.timer);
   T.pos0 = position();
   T.playing = false;
@@ -349,16 +439,12 @@ export function play(p, { countIn = 0 } = {}) {
   const beat = 60 / p.bpm;
   const pre = countIn * p.beats * beat;
   T.t0 = c.currentTime + 0.08 + pre;
+  T.tracks = p.tracks;
   for (const t of p.tracks) {
     const ch = chains.get(t.id);
-    for (const cl of t.clips) {
-      const buf = cl.buffer;
-      if (!buf || cl.start + buf.duration <= T.pos0) continue;
-      const s = c.createBufferSource(); s.buffer = buf; s.connect(ch.input);
-      const off = Math.max(0, T.pos0 - cl.start);
-      s.start(T.t0 + Math.max(0, cl.start - T.pos0), off);
-      T.srcs.push(s);
-    }
+    ch.automate(t, T.t0, T.pos0, c.currentTime);
+    const xf = crossfades(t.clips);
+    for (const cl of t.clips) schedClip(c, ch.input, cl, xf.get(cl.id), T.t0, T.pos0, T.srcs);
   }
   // premier temps à cliquer (décompte compris)
   T.nextBeat = Math.ceil(T.pos0 / beat - 1e-6) - countIn * p.beats;
@@ -399,24 +485,24 @@ export function stop() {
 export async function exportMix(p) {
   const sr = ctx().sampleRate;
   let end = 0;
-  for (const t of p.tracks) for (const cl of t.clips) if (cl.buffer) end = Math.max(end, cl.start + cl.buffer.duration);
+  for (const t of p.tracks) for (const cl of t.clips) if (cl.buffer) end = Math.max(end, cl.start + cl.len);
   if (!end) return null;
   const tail = 3;
   const oc = new OfflineAudioContext(2, Math.ceil((end + tail) * sr), sr);
   const b = makeBuses(oc, oc.destination);
   try { b.rev.buffer = await loadRev(p.reverb); } catch { b.rev.buffer = synthIR(oc); }
-  b.revOut.gain.value = REV[p.reverb]?.gain ?? 1;
+  b.buses(p, false);
   b.master.gain.value = p.master;
   b.mastering(p.mastering, false);
   const solo = p.tracks.some((t) => t.solo);
   for (const t of p.tracks) {
     if (!t.clips.length) continue;
-    const ch = makeChain(oc, b.master, b.revIn);
+    const ch = makeChain(oc, b.master, b.revIn, b.dlyIn);
     await ch.ready(t);
     ch.set(t, solo ? t.solo : !t.mute);
-    for (const cl of t.clips) {
-      const s = oc.createBufferSource(); s.buffer = cl.buffer; s.connect(ch.input); s.start(cl.start);
-    }
+    ch.automate(t, 0, 0, 0);
+    const xf = crossfades(t.clips);
+    for (const cl of t.clips) schedClip(oc, ch.input, cl, xf.get(cl.id), 0, 0, null);
   }
   const out = await oc.startRendering();
   return wav(out);
