@@ -487,10 +487,17 @@ export default function App() {
     setSelClips(made.map((m) => m.clip.id));
     return made.length;
   }
+  // décalage d'une recopie : la longueur du bloc, arrondie à la mesure entière quand la grille est allumée
+  function dupOffset(len) {
+    const q = pRef.current;
+    if (!q.snap) return len;
+    const bar = (60 / q.bpm) * q.beats;
+    return Math.max(1, Math.ceil(len / bar - 0.08)) * bar;
+  }
   function duplicateSel() {
     if (selClips.length <= 1) { duplicateClip(); return; }
     const blk = blockOf(selClips);
-    if (blk) { const n = pasteBlock(blk, blk.b); setMsg(`✓ ${n} prises recopiées juste après.`); }
+    if (blk) { const n = pasteBlock(blk, blk.a + dupOffset(blk.b - blk.a)); setMsg(`✓ ${n} prises recopiées à la suite, calées sur la mesure.`); }
   }
   function copySel() {
     const blk = blockOf(selClips);
@@ -522,7 +529,7 @@ export default function App() {
     const hit = allClips(pRef.current).find(({ c }) => c.id === id);
     if (!hit) return;
     const { t, c } = hit;
-    const d = { ...c, id: newId(), start: c.start + c.len };
+    const d = { ...c, id: newId(), start: c.start + dupOffset(c.len) };
     setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: [...tt.clips, d] })) }));
     setClipSel(d.id);
   }
