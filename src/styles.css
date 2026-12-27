@@ -277,3 +277,10 @@ input[type=text], input[type=number] { background: #0e0f11; border: 1px solid va
 .ruler-lane { height: 28px; }
 .loop-shade { position: absolute; top: 42px; bottom: 0; background: #3fa2ff14; border-left: 1px solid #3fa2ff88; border-right: 1px solid #3fa2ff88; pointer-events: none; z-index: 1; }
 #t-loop.on { background: #12304f; border-color: #3fa2ff; color: #cfe6ff; }
+.songs { width: min(640px, 94vw); }
+.song-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.song-list li { display: flex; gap: 6px; }
+.song-open { flex: 1; display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 8px 12px; background: #15171a; }
+.song-open small { color: var(--mut); }
+.song-list li.cur .song-open { border-color: var(--acc); background: #2a1e1a; }
+.song-del { width: 44px; }

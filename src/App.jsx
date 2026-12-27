@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as E from './engine.js';
 import { MODELS, IRS, IR_SETS, IR_CREDIT, CABS, cabKey } from './fx/amps.js';
 import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
-import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject } from './project.js';
+import { newProject, newTrack, saveMeta, saveAudio, deleteAudio, loadProject, listSongs, deleteSong, freshProject, projectToFile, projectFromFile } from './project.js';
 import Knob, { ten, pct, CAP } from './Knob.jsx';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
@@ -354,7 +354,7 @@ export default function App() {
 
   // chargement du projet sauvegardé
   useEffect(() => {
-    loadProject().then((x) => { const q = x ?? newProject(); setP(q); setSel(q.tracks[0].id); });
+    loadProject().then((x) => { const q = x ?? freshProject('Mon morceau'); setP(q); setSel(q.tracks[0].id); });
   }, []);
   // moteur prêt dès le premier clic
   const started = useRef(false);
@@ -474,16 +474,68 @@ export default function App() {
     setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: [...tt.clips, d] })) }));
     setClipSel(d.id);
   }
-  function newSong() {
-    if (!confirm('Commencer un nouveau morceau ? Les prises actuelles seront effacées.')) return;
+  // ---------- Morceaux ----------
+  const [songs, setSongs] = useState(null); // liste affichée dans la fenêtre « Mes morceaux »
+  const fileIn = useRef(null);
+  async function showSongs() { await saveMeta(pRef.current); setSongs(await listSongs()); }
+  function switchTo(q) {
     E.stop();
-    p.tracks.forEach((t) => { t.clips.forEach((c) => deleteAudio(c.aid)); E.removeTrackChain(t.id); });
-    const q = newProject(); setP(q); setSel(q.tracks[0].id); E.locate(0);
+    pRef.current.tracks.forEach((t) => E.removeTrackChain(t.id));
+    E.locate(0); setPos(0); setClipSel(null);
+    setP(q); setSel(q.tracks[0].id);
+  }
+  async function newSong() {
+    await saveMeta(pRef.current);
+    const q = freshProject('Nouveau morceau');
+    switchTo(q); await saveMeta(q); setSongs(null);
+    setMsg('Nouveau morceau créé. L’ancien est gardé dans « Mes morceaux ».');
+  }
+  async function openSong(id) {
+    if (id === pRef.current.id) { setSongs(null); return; }
+    await saveMeta(pRef.current);
+    const q = await loadProject(id);
+    if (!q) { setMsg('Impossible d’ouvrir ce morceau.'); return; }
+    switchTo(q); setSongs(null);
+  }
+  async function removeSong(id, name) {
+    if (!confirm(`Supprimer définitivement « ${name} » et toutes ses prises ?`)) return;
+    const list = await deleteSong(id);
+    if (id === pRef.current.id) {
+      const q = list.length ? await loadProject(list[0].id) : freshProject('Mon morceau');
+      switchTo(q); await saveMeta(q);
+    }
+    setSongs(await listSongs());
+  }
+  const fileName = () => ((pRef.current.name || 'morceau').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\- ]+/g, '').trim() || 'morceau');
+  async function saveFile() {
+    const blob = projectToFile(pRef.current);
+    const name = fileName() + '.multipiste';
+    try {
+      if (window.showSaveFilePicker) {
+        const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Projet Multipiste', accept: { 'application/octet-stream': ['.multipiste'] } }] });
+        const w = await h.createWritable(); await w.write(blob); await w.close();
+      } else {
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+      setMsg('✓ Projet enregistré dans le fichier « ' + name + ' ».');
+    } catch (e) { if (e.name !== 'AbortError') setMsg('Enregistrement impossible (' + (e.message || e.name) + ').'); }
+  }
+  async function openFile(f) {
+    if (!f) return;
+    try {
+      await saveMeta(pRef.current);
+      const q = await projectFromFile(await f.arrayBuffer());
+      switchTo(q); setSongs(null);
+      setMsg('✓ « ' + q.name + ' » ouvert et ajouté à tes morceaux.');
+    } catch { setMsg('Ce fichier n’est pas un projet Multipiste.'); }
   }
 
   // raccourcis clavier
   useEffect(() => {
     const on = (e) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveFile(); return; }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); fileIn.current?.click(); return; }
       if (e.target.closest('input, select, textarea, [role=slider]') && e.key !== ' ') return;
       if (e.target.closest('input[type=text], select, textarea')) return;
       if (e.key === ' ') { e.preventDefault(); togglePlay(); }
@@ -637,7 +689,9 @@ export default function App() {
           </button>
           <button type="button" id="b-master" className={p.mastering.on ? 'on' : ''} onClick={() => setView('mixer')} title="Mastering (dans la console)">Mastering</button>
           <button type="button" id="export" onClick={exportWav}>⤓ Exporter</button>
-          <button type="button" onClick={newSong} title="Nouveau morceau">Nouveau</button>
+          <button type="button" id="b-songs" onClick={showSongs} title="Mes morceaux : ouvrir, créer, enregistrer">📁 Morceaux</button>
+          <button type="button" id="b-save" onClick={saveFile} title="Enregistrer le projet dans un fichier (Ctrl+S)">💾</button>
+          <input ref={fileIn} type="file" accept=".multipiste" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
         </div>
       </header>
       {msg && <div className="msg" role="status">{msg} <button type="button" onClick={() => setMsg('')} aria-label="Fermer">✕</button></div>}
@@ -758,6 +812,30 @@ export default function App() {
         )}
       </div>
       <footer className="credits">{IR_CREDIT} · {REV_CREDIT}</footer>
+      {songs && (
+        <div className="modal" role="dialog" aria-label="Mes morceaux" onKeyDown={(e) => e.stopPropagation()}>
+          <div className="modal-box songs">
+            <div className="row between"><h2>Mes morceaux</h2><button type="button" onClick={() => setSongs(null)} aria-label="Fermer">✕</button></div>
+            <div className="row">
+              <button type="button" id="song-new" className="primary" onClick={newSong}>＋ Nouveau morceau</button>
+              <button type="button" id="song-save" onClick={saveFile}>💾 Enregistrer dans un fichier</button>
+              <button type="button" id="song-open" onClick={() => fileIn.current?.click()}>📂 Ouvrir un fichier</button>
+            </div>
+            <ul className="song-list">
+              {songs.map((x) => (
+                <li key={x.id} className={x.id === p.id ? 'cur' : ''}>
+                  <button type="button" className="song-open" onClick={() => openSong(x.id)}>
+                    <b>{x.id === p.id ? p.name : x.name}</b>
+                    <small>{x.id === p.id ? 'Ouvert en ce moment' : 'Modifié le ' + new Date(x.updated).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</small>
+                  </button>
+                  <button type="button" className="song-del" onClick={() => removeSong(x.id, x.name)} aria-label={'Supprimer ' + x.name}>🗑</button>
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">Tout est sauvegardé automatiquement dans ce navigateur. « Enregistrer dans un fichier » (Ctrl+S) crée une copie complète sur ton PC — prises et réglages — pour la garder en sécurité ou l’ouvrir sur un autre ordinateur (Ctrl+O).</p>
+          </div>
+        </div>
+      )}
       {setup && <AudioSetup p={p} upd={upd} lv={lv} onClose={() => setSetup(false)} />}
     </div>
   );
