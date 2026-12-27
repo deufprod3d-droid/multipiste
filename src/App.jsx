@@ -792,7 +792,10 @@ export default function App() {
     <div className="daw" onPointerDown={boot}>
       {/* barre de transport */}
       <header className="tbar">
-        <div className="brand"><span className="logo" aria-hidden="true" />Multipiste</div>
+        <div className="brand-col">
+          <div className="brand"><span className="logo" aria-hidden="true" />Multipiste</div>
+          <button type="button" id="v-help" aria-pressed={view === 'help'} onClick={() => setView(view === 'help' ? 'arrange' : 'help')} title="Mode d’emploi (F1)">📖 Mode d’emploi</button>
+        </div>
         <input className="song-name" type="text" value={p.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Nom du morceau" />
         <div className="transport" role="group" aria-label="Transport">
           <button type="button" id="t-start" title="Retour au début (Début)" onClick={toStart}>⏮</button>
@@ -824,7 +827,6 @@ export default function App() {
           <div className="seg" role="group" aria-label="Vue">
             <button type="button" id="v-arrange" aria-pressed={view === 'arrange'} onClick={() => setView('arrange')}>Arrangement</button>
             <button type="button" id="v-mixer" aria-pressed={view === 'mixer'} onClick={() => setView('mixer')}>Console</button>
-            <button type="button" id="v-help" aria-pressed={view === 'help'} onClick={() => setView(view === 'help' ? 'arrange' : 'help')} title="Mode d’emploi (F1)">📖 Mode d’emploi</button>
             <button type="button" id="v-fx" aria-pressed={view === 'fx'} onClick={() => setView('fx')} title="Ampli et pédalier de la piste choisie (double-clic sur une piste)">Effets</button>
             {view === 'arrange' && <button type="button" id="b-dock" aria-pressed={dock} onClick={() => setDock(!dock)} title="Afficher la console sous les pistes">▤ Console en bas</button>}
           </div>
