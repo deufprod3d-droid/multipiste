@@ -417,7 +417,8 @@ export async function init() {
   const tunAn = c.createAnalyser(); tunAn.fftSize = 4096; trim.connect(tunAn);
   if (cap) trim.connect(cap);
   const click = c.createGain(); click.gain.value = 0.6; click.connect(c.destination);
-  N = { ...b, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, inAn, cap, click, src: null, stream: null, monitorTo: null };
+  const monGain = c.createGain(); trim.connect(monGain); // écoute de la guitare (coupée pendant la lecture)
+  N = { ...b, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, inAn, cap, click, monGain, src: null, stream: null, monitorTo: null };
   return N;
 }
 
@@ -557,8 +558,8 @@ export function syncProject(p) {
   const armed = p.tracks.find((t) => t.arm);
   const to = armed && p.monitor ? chains.get(armed.id) : null;
   if (N.monitorTo !== to) {
-    if (N.monitorTo) try { N.trim.disconnect(N.monitorTo.input); } catch { /* déjà fait */ }
-    if (to) N.trim.connect(to.input);
+    if (N.monitorTo) try { N.monGain.disconnect(N.monitorTo.input); } catch { /* déjà fait */ }
+    if (to) N.monGain.connect(to.input);
     N.monitorTo = to;
   }
 }
@@ -607,6 +608,7 @@ function stopSources() {
   for (const s of T.srcs) { try { s.stop(); } catch { /* déjà fini */ } }
   T.srcs = [];
   T.loop = null; T.next = null;
+  N?.monGain.gain.setTargetAtTime(1, ctx().currentTime, 0.02);
   for (const t of T.tracks ?? []) chains.get(t.id)?.release(t);
   clearInterval(T.timer);
   T.pos0 = position();
@@ -630,6 +632,8 @@ export function play(p, { countIn = 0 } = {}) {
   const c = ctx();
   if (c.state !== 'running') c.resume();
   if (T.playing) stopSources();
+  // en lecture seule, on n'écoute plus la guitare en direct (pas de souffle) ; à l'enregistrement, si
+  N.monGain.gain.setTargetAtTime(T.recArm || p.monitorPlay ? 1 : 0, c.currentTime, 0.01);
   T.bpm = p.bpm; T.beats = p.beats; T.click = p.click;
   const beat = 60 / p.bpm;
   const pre = countIn * p.beats * beat;

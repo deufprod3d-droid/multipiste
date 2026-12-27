@@ -115,6 +115,8 @@ function AudioSetup({ p, upd, onClose, lv }) {
         </div>
         <label className="toggle"><input type="checkbox" checked={p.monitor} onChange={(e) => upd({ monitor: e.target.checked })} /> M’entendre jouer (dans la piste armée, avec ses effets)</label>
         {!p.monitor && <p className="warn small">Écoute coupée : tu n’entendras pas ta guitare pendant l’enregistrement.</p>}
+        <label className="toggle"><input type="checkbox" checked={!!p.monitorPlay} onChange={(e) => upd({ monitorPlay: e.target.checked })} /> M’entendre aussi pendant la lecture (pour jouer par-dessus sans enregistrer)</label>
+        <p className="muted small">Décoché, la guitare en direct est coupée pendant la lecture : plus de souffle de la carte son par-dessus tes pistes.</p>
         {err && <p className="warn">{err}</p>}
         <p className="muted small">Choisis ta carte son en entrée ET en sortie, et branche le casque dessus. Délai total ≈ {E.latencyMs()} ms (compensé automatiquement à l’enregistrement).</p>
       </div>
