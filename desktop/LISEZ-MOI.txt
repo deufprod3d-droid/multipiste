@@ -1,0 +1,31 @@
+MULTIPISTE v.1.2 POUR WINDOWS
+=============================
+
+INSTALLER
+1. Clic droit sur le fichier zip, puis « Extraire tout ».
+2. Mets le dossier « Multipiste » où tu veux (par exemple dans Documents).
+3. Ouvre ce dossier et double-clique sur Multipiste.exe.
+   Ne lance pas Multipiste.exe directement depuis le zip : il ne marcherait pas.
+
+Si Windows affiche « Windows a protégé votre ordinateur » :
+clique sur « Informations complémentaires », puis « Exécuter quand même ».
+Ce message apparaît parce que le logiciel n'a pas de signature payante.
+
+RACCOURCI SUR LE BUREAU
+Clic droit sur Multipiste.exe > Afficher d'autres options > Envoyer vers > Bureau.
+
+REPRENDRE LES MORCEAUX DU SITE WEB
+Les morceaux du navigateur ne passent pas tout seuls dans le logiciel.
+1. Sur le site : ouvre le morceau, puis Ctrl + S (fichier .multipiste).
+2. Dans le logiciel : Ctrl + O, puis choisis ce fichier.
+
+TES MORCEAUX
+Ils sont gardés sur ce PC, pas dans le dossier du logiciel. Tu peux donc
+remplacer le dossier par une nouvelle version sans les perdre.
+Fais quand même Ctrl + S sur ceux qui comptent.
+Si tu donnes le zip à quelqu'un, il ne contient aucun de tes morceaux.
+
+DÉSINSTALLER
+Supprime le dossier « Multipiste ».
+
+F11 : plein écran.   F1 : mode d'emploi.

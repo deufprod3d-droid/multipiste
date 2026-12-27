@@ -1,0 +1,16 @@
+{
+  "name": "multipiste-windows",
+  "private": true,
+  "version": "1.2.0",
+  "description": "Fabrique la version Windows du Multipiste (Electron) et son zip",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@fontsource-variable/archivo": "^5.0.0",
+    "@fontsource-variable/inter": "^5.0.0",
+    "electron": "45.8.2"
+  }
+}

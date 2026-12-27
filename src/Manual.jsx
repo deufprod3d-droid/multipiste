@@ -2,11 +2,14 @@
 import { useRef } from 'react';
 
 const img = (n) => 'manual/' + n + '.webp';
+const WHERE = location.protocol === 'app:' ? 'sur ton PC' : 'dans ton navigateur';
+// taille des captures : la place est réservée avant leur chargement (sinon le sommaire viserait à côté)
+const SIZES = { audio: [560, 769], clipbar: [1290, 74], console: [1203, 754], export: [560, 320], fxcol: [256, 760], fxview: [1516, 1184], mastering: [204, 431], overview: [1560, 900], songs: [640, 260], stems: [560, 461], tracks: [1274, 234], transport: [1560, 124] };
 
 function Fig({ name, alt, legend, wide = true }) {
   return (
     <figure className={'man-fig' + (wide ? '' : ' narrow')}>
-      <img src={img(name)} alt={alt} loading="lazy" />
+      <img src={img(name)} alt={alt} width={SIZES[name][0]} height={SIZES[name][1]} loading="lazy" />
       {legend && (
         <ol className="man-legend">
           {legend.map((l, i) => {
@@ -26,7 +29,7 @@ const SECTIONS = [
     id: 'vue', title: 'Vue d’ensemble',
     body: () => (
       <>
-        <p className="man-lead">Le Multipiste est un studio d’enregistrement 8 pistes pour ta guitare, dans ton navigateur. Il enregistre le son direct de ta guitare et applique les amplis et les effets à l’écoute : tu peux donc tout changer après coup, sans rejouer.</p>
+        <p className="man-lead">Le Multipiste est un studio d’enregistrement 8 pistes pour ta guitare, {WHERE}. Il enregistre le son direct de ta guitare et applique les amplis et les effets à l’écoute : tu peux donc tout changer après coup, sans rejouer.</p>
         <Fig name="overview" alt="Vue d’ensemble du Multipiste" />
         <ul className="man-list">
           <li><b>En haut</b> : la barre de transport (lecture, enregistrement, tempo, métronome) et les menus.</li>
@@ -53,13 +56,14 @@ const SECTIONS = [
     id: 'audio', title: 'Réglages audio',
     body: () => (
       <>
-        <p>La fenêtre où tu relies le Multipiste à ta carte son. À régler une fois : l’app s’en souvient.</p>
+        <p>La fenêtre où tu relies le Multipiste à ta carte son. L’app se souvient de tes choix : à chaque ouverture, il suffit de cliquer sur <b>Brancher ma guitare</b>.</p>
         <Fig name="audio" alt="Réglages audio" wide={false} legend={[
           ['Entrée', 'ta carte son, ou le module de ta batterie électronique branché en USB'],
           ['Brancher ma guitare', 'ouvre l’entrée (le navigateur demande l’autorisation du « micro » : accepte)'],
           ['Entrée 1 / Entrée 2 / Les deux', 'l’entrée où est branchée ta guitare. Choisis la bonne : l’entrée vide n’ajoute que du souffle'],
           ['Niveau d’entrée', 'à laisser vers 0 dB : règle plutôt le bouton GAIN de ta carte son'],
           ['Vumètre d’entrée', 'gratte fort : la barre doit monter haut sans devenir rouge'],
+          ['Mesurer le souffle', 'sans jouer : l’app te dit d’où il vient et peut régler le Noise Gate de tes pistes'],
           ['Sortie du son', 'choisis ta carte son pour entendre dans le casque branché dessus'],
           ['Tester le son', 'joue un petit accord : si tu ne l’entends pas, change la sortie'],
           ['M’entendre jouer', 'tu entends ta guitare avec les effets de la piste armée'],
@@ -80,12 +84,12 @@ const SECTIONS = [
           ['Lecture / stop', <Kbd key="k">Espace</Kbd>],
           ['Enregistrer', <><Kbd>R</Kbd> — sur la piste armée</>],
           ['Position', 'mesure . temps (et le temps en minutes à côté)'],
-          ['Tempo', 'en battements par minute : − / + ou tape la valeur'],
-          ['Signature', '4/4, 3/4 ou 6/8'],
+          ['Tempo', 'en battements par minute (40 à 240) : − / + ou tape la valeur'],
+          ['Signature', 'de 2/4 à 12/8 : la grille, le métronome et le décompte suivent tout seuls. En /8, le tempo compte les croches'],
           ['Boucle', <><Kbd>L</Kbd> — rejoue la zone bleue de la règle sans fin</>],
           ['Métronome', <><Kbd>C</Kbd> — le clic n’est jamais dans l’export</>],
           ['Décompte 1-2-3-4', 'une mesure de clic avant chaque prise'],
-          ['Grille', 'cale les prises, la boucle et les copies sur les temps et les mesures'],
+          ['Grille', 'aimant : les prises se collent aux temps, aux bords de la boucle et aux autres prises'],
           ['Vues', <>Arrangement, Console, Effets — <Kbd>Tab</Kbd> pour passer de l’une à l’autre</>],
           ['Console en bas', 'affiche ou cache la console sous les pistes'],
           ['Réglages audio', 'le point vert indique que la guitare est branchée'],
@@ -129,7 +133,7 @@ const SECTIONS = [
       <>
         <p>Quand une prise est choisie (cadre blanc), la barre du bas donne ses outils :</p>
         <Fig name="clipbar" alt="Outils de la prise" legend={[
-          ['Couper au curseur', <Kbd key="k">X</Kbd>],
+          ['Couper en deux', <><Kbd>X</Kbd> — au niveau du curseur</>],
           ['Dupliquer', <><Kbd>Ctrl</Kbd>+<Kbd>D</Kbd> — la copie démarre au début de la mesure suivante (grille allumée)</>],
           ['Boucler sur la prise', 'cale la boucle exactement sur elle'],
           ['Copier', <><Kbd>Ctrl</Kbd>+<Kbd>C</Kbd></>],
@@ -141,9 +145,10 @@ const SECTIONS = [
         <h4>Plusieurs prises à la fois</h4>
         <ul className="man-list">
           <li><b>Rectangle</b> : glisse sur une zone vide des pistes. <Kbd>Ctrl</Kbd>+clic ajoute ou retire une prise, <Kbd>Ctrl</Kbd>+<Kbd>A</Kbd> prend tout, <Kbd>Échap</Kbd> désélectionne.</li>
-          <li><Kbd>Ctrl</Kbd>+<Kbd>D</Kbd> recopie tout le bloc à la suite ; <Kbd>Ctrl</Kbd>+<Kbd>C</Kbd> / <Kbd>Ctrl</Kbd>+<Kbd>V</Kbd> le colle au curseur. Chaque prise garde sa piste et son écart avec les autres.</li>
+          <li><Kbd>Ctrl</Kbd>+<Kbd>D</Kbd> recopie tout le bloc à la suite ; <Kbd>Ctrl</Kbd>+<Kbd>C</Kbd> (ou <Kbd>Ctrl</Kbd>+<Kbd>X</Kbd> pour l’enlever) puis <Kbd>Ctrl</Kbd>+<Kbd>V</Kbd> le colle au curseur, même dans un autre morceau. Chaque prise garde sa piste et son écart avec les autres.</li>
           <li>Glisser une prise du groupe déplace tout le groupe.</li>
-          <li>Deux prises qui se chevauchent se fondent automatiquement l’une dans l’autre.</li>
+          <li><b>Aimant</b> : avec <b>Grille</b> allumée, une prise déplacée ou étirée se colle au début et à la fin de la boucle, aux autres prises et au curseur. Garde <Kbd>Alt</Kbd> enfoncé pour la placer librement.</li>
+          <li>Deux prises qui se chevauchent se fondent automatiquement l’une dans l’autre. Si l’une est posée entièrement sur l’autre, tu entends les deux ensemble.</li>
         </ul>
       </>
     ),
@@ -181,7 +186,7 @@ const SECTIONS = [
             ['Type de piste', 'Guitare (mono, avec ampli), Batterie électronique ou Clavier (stéréo)'],
             ['Familles d’effets', 'la couleur de l’étiquette de chaque pédale'],
             ['Accordeur', 'allume-le : il affiche la note et coupe le son pendant que tu accordes'],
-            ['Potards', 'glisse vers le haut ou le bas, ou molette · double-clic : valeur de départ'],
+            ['Potards', 'glisse vers le haut ou le bas · clic puis molette : pas à pas · double-clic : valeur de départ'],
             ['Footswitch', 'allume ou coupe la pédale'],
             ['LED', 'allumée : la pédale est active'],
           ]} />
@@ -195,14 +200,14 @@ const SECTIONS = [
                 <tr><td className="c-trt">Sustain</td><td>compresseur : égalise les notes, allonge le son</td></tr>
                 <tr><td className="c-mod">Whammy</td><td>une octave ou une quinte au-dessus / en dessous</td></tr>
                 <tr><td className="c-sat">Fuzz · Overdrive · Distortion</td><td>du plus gras au plus fort</td></tr>
-                <tr><td className="c-trt">Noise Gate</td><td>coupe le souffle entre les notes (Seuil)</td></tr>
+                <tr><td className="c-trt">Noise Gate</td><td>coupe le souffle quand tu ne joues pas (allumé d’office) ; plus tu montes le Seuil, plus il coupe</td></tr>
                 <tr><th colSpan={2}>Ampli et baffle</th></tr>
                 <tr><td>7 amplis</td><td>flèches ◀ ▶ pour changer, baffle choisi en dessous (69 réponses de baffles)</td></tr>
                 <tr><th colSpan={2}>Après l’ampli</th></tr>
                 <tr><td className="c-trt">Égaliseur</td><td>6 curseurs, de 100 Hz à 3,2 kHz (double-clic : 0)</td></tr>
                 <tr><td className="c-mod">Phase · Chorus · Trémolo</td><td>les modulations</td></tr>
                 <tr><td className="c-spa">Echo</td><td>delay ; 1/4, 1/8… le calent sur le tempo</td></tr>
-                <tr><td className="c-spa">Spring</td><td>envois vers les bus Réverb et Delay</td></tr>
+                <tr><td className="c-spa">Ambiance</td><td>envois vers les bus Réverb et Delay</td></tr>
               </tbody>
             </table>
           </div>
@@ -229,7 +234,7 @@ const SECTIONS = [
     body: () => (
       <>
         <Fig name="console" alt="Console de mixage" legend={[
-          ['Inserts', 'les effets allumés de la piste'],
+          ['Effets', 'les effets allumés de la piste'],
           ['Envoi Réverb', 'la part de la piste envoyée au bus Réverb'],
           ['Envoi Delay', 'la part envoyée au bus Delay'],
           ['Panoramique', 'gauche / droite'],
@@ -239,7 +244,7 @@ const SECTIONS = [
           ['Nom de la piste', null],
           ['Bus Réverb', 'le lieu (salle, église, ressort…) et le volume de retour'],
           ['Bus Delay', 'écho stéréo calé sur le tempo (1/4, 1/8 pointée…) et ses répétitions'],
-          ['Master', 'volume général, avec limiteur'],
+          ['Master', 'volume général, avec limiteur (et mastering s’il est activé)'],
           ['Mastering', 'voir la section suivante'],
         ]} />
         <Tip>Une seule réverb partagée par toutes les pistes (via les envois) sonne plus naturelle qu’une réverb par piste : c’est la méthode des studios.</Tip>
@@ -275,7 +280,7 @@ const SECTIONS = [
         <h4>Le mixage complet</h4>
         <div className="man-cols">
           <Fig name="export" alt="Exporter le mixage" wide={false} legend={[
-            ['Format', 'WAV (qualité maximale) ou MP3 (4 à 7 fois plus léger)'],
+            ['Format', 'WAV (qualité maximale) ou MP3 (5 à 8 fois plus léger)'],
             ['Qualité MP3', '192, 256 ou 320 kbps (320 = la meilleure)'],
             ['Exporter', 'le fichier arrive dans tes Téléchargements'],
           ]} />
@@ -306,8 +311,9 @@ const SECTIONS = [
           ['Supprimer', 'définitivement, après confirmation'],
         ]} />
         <div>
-          <p><b>Sauvegarde automatique</b> : tout ce que tu fais est gardé dans le navigateur de ton PC, en continu.</p>
-          <p><b>Copie de sécurité</b> : fais <Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> sur les morceaux qui comptent. Si tu vides les données du navigateur ou changes de PC, le fichier .multipiste te permet de tout retrouver.</p>
+          <p><b>Sauvegarde automatique</b> : tout ce que tu fais est gardé {WHERE}, en continu.</p>
+          <p><b>À l’ouverture</b> : l’app démarre toujours sur un morceau vide. Pour reprendre un morceau, clique sur <b>Morceaux</b> puis sur son nom. Tes morceaux restent sur ton PC : personne d’autre ne les voit.</p>
+          <p><b>Copie de sécurité</b> : fais <Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> sur les morceaux qui comptent. Si tu changes de PC (ou vides les données du navigateur), le fichier .multipiste te permet de tout retrouver.</p>
         </div>
       </div>
     ),
@@ -330,9 +336,9 @@ const SECTIONS = [
         <tbody>
           {[
             ['Espace', 'Lecture / stop'], ['R', 'Enregistrer'], ['Début', 'Retour au début'], ['L', 'Boucle'], ['C', 'Métronome'], ['Tab', 'Vue suivante'],
-            ['X', 'Couper la prise au curseur'], ['Ctrl + D', 'Dupliquer à la suite'], ['Ctrl + C / Ctrl + V', 'Copier / coller au curseur'], ['Ctrl + A', 'Tout sélectionner'],
-            ['Suppr', 'Effacer la sélection'], ['Échap', 'Désélectionner'], ['Ctrl + S', 'Enregistrer dans un fichier'], ['Ctrl + O', 'Ouvrir un fichier'],
-            ['Double-clic sur un potard', 'Valeur de départ'], ['Molette sur un potard', 'Réglage fin'],
+            ['X', 'Couper la prise en deux au curseur'], ['Ctrl + D', 'Dupliquer à la suite'], ['Ctrl + C / Ctrl + V', 'Copier / coller au curseur'], ['Ctrl + X', 'Couper pour coller ailleurs'], ['Ctrl + A', 'Tout sélectionner'],
+            ['Suppr', 'Effacer la sélection'], ['Échap', 'Désélectionner, ou fermer une fenêtre'], ['F1', 'Mode d’emploi'], ['Ctrl + S', 'Enregistrer dans un fichier'], ['Ctrl + O', 'Ouvrir un fichier'],
+            ['Double-clic sur un potard', 'Valeur de départ'], ['Clic puis molette sur un potard', 'Régler pas à pas'],
           ].map(([k, d]) => <tr key={k}><td>{k.split(' / ').map((x, i) => <span key={x}>{i ? ' / ' : ''}{x.split(' + ').map((y, j) => <span key={y}>{j ? '+' : ''}<Kbd>{y}</Kbd></span>)}</span>)}</td><td>{d}</td></tr>)}
         </tbody>
       </table>
@@ -347,9 +353,9 @@ const SECTIONS = [
         <dt>La barre d’entrée ne bouge pas.</dt>
         <dd>Clique sur <b>Brancher ma guitare</b>, choisis la bonne entrée (Entrée 1 ou 2) et monte le bouton GAIN de la carte son.</dd>
         <dt>J’ai du souffle.</dt>
-        <dd>Guitare dans l’entrée instrument (INST), le bon numéro d’entrée choisi, Direct Monitor éteint, gain réglé sur la carte et pas dans l’app. Sur une prise déjà faite : allume le <b>Noise Gate</b> et monte son Seuil.</dd>
+        <dd>Dans <b>Réglages audio</b>, choisis seulement l’entrée de ta guitare (pas « Les deux »), puis clique sur <b>Mesurer le souffle</b> : l’app te dit d’où il vient et peut régler le Noise Gate toute seule. Sur une prise déjà faite : allume le <b>Noise Gate</b> et monte son Seuil jusqu’à ce que le souffle disparaisse, sans couper la fin des notes.</dd>
         <dt>J’entends un décalage quand je joue.</dt>
-        <dd>Un petit délai (20 à 40 ms) est normal dans un navigateur ; il est compensé automatiquement dans les prises. Utilise le casque de la carte son et ferme les autres applications audio.</dd>
+        <dd>Un petit délai (20 à 40 ms) est normal ; il est compensé automatiquement dans les prises. Utilise le casque de la carte son et ferme les autres applications audio.</dd>
         <dt>Mes prises ne tombent pas en rythme.</dt>
         <dd>Enregistre avec le <b>métronome</b> et le <b>décompte</b>, garde la <b>Grille</b> allumée : prises, copies et boucle se calent alors sur les mesures.</dd>
         <dt>Où sont mes fichiers ?</dt>
@@ -360,7 +366,7 @@ const SECTIONS = [
   {
     id: 'credits', title: 'Crédits',
     body: () => (
-      <p className="muted">Réponses de baffles : Darwin’s Cat (darwinscat.com), licence CC BY 4.0. Réverbs : OpenAIR (Université de York) via Reverb.js, et Adventure Kid (CC BY 4.0). Encodage MP3 : lamejs (LAME), licence LGPL-3.0. Les amplis sont des simulations inspirées d’amplis connus : les noms de marques indiquent seulement l’inspiration.</p>
+      <p className="muted">Réponses de baffles : Darwin’s Cat (darwinscat.com), licence CC BY 4.0. Réverbs : OpenAIR (Université de York) et Andi, via Reverb.js (CC BY-SA, CC BY ou domaine public), et Adventure Kid (CC BY 4.0). Encodage MP3 : lamejs (LAME), licence LGPL-3.0. Les amplis sont des simulations inspirées d’amplis connus : les noms de marques indiquent seulement l’inspiration.</p>
     ),
   },
 ];

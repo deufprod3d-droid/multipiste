@@ -5,7 +5,8 @@ import { REV } from './fx/reverbs.js';
 let C = null;
 let N = null; // nœuds globaux
 const chains = new Map(); // id de piste → chaîne d'effets
-const smooth = (p, v, c, tau = 0.02) => p.setTargetAtTime(v, c.currentTime, tau);
+// en direct : réglage adouci, sans clic ; dans un export (hors ligne) : valeur exacte dès le début
+const smooth = (p, v, c, tau = 0.02) => (c instanceof OfflineAudioContext ? p.setValueAtTime(v, 0) : p.setTargetAtTime(v, c.currentTime, tau));
 
 export function ctx() {
   if (!C) C = new AudioContext({ latencyHint: 'interactive' });
@@ -36,10 +37,14 @@ class Cap extends AudioWorkletProcessor {
   }
 }
 registerProcessor('cap', Cap);
+// Anti-souffle : écoute la guitare directe (entrée 2 du nœud), avant les pédales, et agit après elles.
+// Sous le seuil il ferme ; juste au-dessus il adoucit les aigus, là où le souffle s'entend le plus.
 class Gate extends AudioWorkletProcessor {
-  constructor() {
+  constructor(o) {
     super();
-    this.on = false; this.th = Math.pow(10, -50 / 20); this.env = 0; this.g = 1;
+    const s = o.processorOptions || {};
+    this.on = !!s.on; this.th = Math.pow(10, (s.db ?? -50) / 20);
+    this.env = 0; this.g = 1; this.open = false; this.hold = 0; this.k = 1; this.lp = [0, 0, 0, 0];
     this.port.onmessage = (e) => {
       if ('on' in e.data) this.on = e.data.on;
       if ('db' in e.data) this.th = Math.pow(10, e.data.db / 20);
@@ -48,28 +53,42 @@ class Gate extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const ins = inputs[0], outs = outputs[0];
     if (!ins || !ins[0] || !outs[0]) return true;
-    const att = 1 - Math.exp(-1 / (sampleRate * 0.002));
-    const rel = 1 - Math.exp(-1 / (sampleRate * 0.12));
+    const key = inputs[1] && inputs[1][0] ? inputs[1] : ins;
+    const att = 1 - Math.exp(-1 / (sampleRate * 0.0005));
+    const rel = 1 - Math.exp(-1 / (sampleRate * 0.06));
+    const up = 1 - Math.exp(-1 / (sampleRate * 0.001));
+    const down = 1 - Math.exp(-1 / (sampleRate * 0.035));
+    const th = this.th;
     for (let i = 0; i < ins[0].length; i++) {
       let a = 0;
-      for (let ch = 0; ch < ins.length; ch++) a = Math.max(a, Math.abs(ins[ch][i]));
+      for (let ch = 0; ch < key.length; ch++) a = Math.max(a, Math.abs(key[ch][i]));
       this.env += (a > this.env ? att : rel) * (a - this.env);
-      const target = !this.on || this.env > this.th ? 1 : 0;
-      this.g += (target > this.g ? 0.02 : 0.0008) * (target - this.g);
-      for (let ch = 0; ch < outs.length; ch++) outs[ch][i] = ins[Math.min(ch, ins.length - 1)][i] * this.g;
+      const r = this.env / th;
+      if (r > 1) { this.open = true; this.hold = sampleRate * 0.05; }
+      else if (r < 0.56 && --this.hold <= 0) this.open = false;
+      let target = 1;
+      if (this.on && !this.open) { target = Math.min(1, r * r * r * r); if (target < 0.0005) target = 0; }
+      this.g += (target > this.g ? up : down) * (target - this.g);
+      if (i % 16 === 0) this.k = this.on ? Math.pow(0.33, 1 - Math.max(0, Math.min(1, 20 * Math.log10(r + 1e-9) / 24))) : 1;
+      for (let ch = 0; ch < outs.length; ch++) {
+        const x = ins[Math.min(ch, ins.length - 1)][i], j = (ch & 1) * 2;
+        this.lp[j] += this.k * (x - this.lp[j]);
+        this.lp[j + 1] += this.k * (this.lp[j] - this.lp[j + 1]);
+        outs[ch][i] = this.lp[j + 1] * this.g;
+      }
     }
     return true;
   }
 }
 registerProcessor('gate-proc', Gate);
 class Pitch extends AudioWorkletProcessor {
-  constructor() {
+  constructor(o) {
     super();
     this.N = 1 << 15;
     this.buf = new Float32Array(this.N);
     this.w = 0;
     this.ph = 0;
-    this.ratio = 0.5;
+    this.ratio = Math.pow(2, ((o.processorOptions || {}).semi ?? -12) / 12);
     this.win = Math.round(sampleRate * 0.05);
     this.port.onmessage = (e) => { if ('semi' in e.data) this.ratio = Math.pow(2, e.data.semi / 12); };
   }
@@ -159,7 +178,7 @@ function distCurve(amount) {
 export const EQ_BANDS = [100, 200, 400, 800, 1600, 3200];
 export const WHAMMY = [[-12, '−1 oct.'], [-5, '−4te'], [7, '+5te'], [12, '+1 oct.']];
 
-function makeChain(c, dest, revBus, dlyBus) {
+function makeChain(c, dest, revBus, dlyBus, fx0 = {}) {
   const input = c.createGain();
   // wah : filtre passe-bande balayé (position, ou balancier automatique)
   const wBp = c.createBiquadFilter(); wBp.type = 'bandpass'; wBp.Q.value = 5; wBp.frequency.value = 800;
@@ -168,7 +187,7 @@ function makeChain(c, dest, revBus, dlyBus) {
   const wah = stage(c, wBp, wMk);
   // whammy (transposition)
   const whIn = c.createGain(); const whOut = c.createGain(); const whDry = c.createGain(); const whWet = c.createGain(); whWet.gain.value = 0;
-  const pitch = c.__wk ? new AudioWorkletNode(c, 'pitch-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }) : null;
+  const pitch = c.__wk ? new AudioWorkletNode(c, 'pitch-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], processorOptions: { semi: fx0.whammy?.semi } }) : null;
   whIn.connect(whDry).connect(whOut);
   if (pitch) whIn.connect(pitch).connect(whWet).connect(whOut);
   // fuzz
@@ -190,9 +209,13 @@ function makeChain(c, dest, revBus, dlyBus) {
   let distFor = -1;
   // noise gate
   const gIn = c.createGain(); const gOut = c.createGain();
-  const gateNode = c.__wk ? new AudioWorkletNode(c, 'gate-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }) : null;
+  const gateNode = c.__wk ? new AudioWorkletNode(c, 'gate-proc', { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { on: fx0.gate?.on, db: fx0.gate?.th } }) : null;
   gIn.connect(gOut);
-  if (gateNode) gateNode.connect(gOut);
+  if (gateNode) {
+    gateNode.connect(gOut);
+    const kHp = c.createBiquadFilter(); kHp.type = 'highpass'; kHp.frequency.value = 100; // un ronflement ne doit pas l'ouvrir
+    input.connect(kHp).connect(gateNode, 0, 1);
+  }
   let gateIn = false;
   // compresseur
   const cp = c.createDynamicsCompressor(); cp.ratio.value = 6; cp.attack.value = 0.005; cp.release.value = 0.2;
@@ -397,7 +420,7 @@ function makeBuses(c, out) {
   const buses = (p, now = true) => {
     const v = (param, x) => (now ? param.setTargetAtTime(x, c.currentTime, 0.03) : (param.value = x));
     const bs = p.buses;
-    const d = (60 / p.bpm) * bs.dly.div;
+    const d = Math.min(3, (60 / p.bpm) * bs.dly.div * (p.unit === 8 ? 2 : 1)); // en /8 le temps est une croche : une noire en vaut deux
     v(dL.delayTime, d); v(dR.delayTime, d);
     v(fbL.gain, bs.dly.fb); v(fbR.gain, bs.dly.fb);
     v(dlyOut.gain, bs.dly.mute ? 0 : bs.dly.ret);
@@ -407,20 +430,23 @@ function makeBuses(c, out) {
 }
 
 // ---------- Initialisation ----------
-export async function init() {
-  if (N) return N;
+let starting = null;
+export const init = () => (starting ??= setup());
+async function setup() {
   const c = ctx();
   let cap = null; let capS = null;
   if (await addWorklets(c)) {
     try { cap = new AudioWorkletNode(c, 'cap', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' }); } catch { /* pas d'enregistrement possible */ }
     try { capS = new AudioWorkletNode(c, 'cap', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete' }); } catch { /* mono seulement */ }
   }
-  const outMute = c.createGain(); outMute.connect(c.destination); // coupé quand l'accordeur est allumé
+  const outMute = c.createGain(); outMute.gain.value = tunerOn ? 0 : 1; outMute.connect(c.destination); // coupé quand l'accordeur est allumé
   const b = makeBuses(c, outMute);
   const mAn = c.createAnalyser(); mAn.fftSize = 2048; b.limiter.connect(mAn);
   // entrée guitare : 2 canaux → choix → mono
   const split = c.createChannelSplitter(2);
   const chL = c.createGain(); const chR = c.createGain();
+  // mesure du souffle, entrée par entrée
+  const nAn = [0, 1].map((i) => { const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 100; const an = c.createAnalyser(); an.fftSize = 4096; split.connect(f, i); f.connect(an); return an; });
   const mono = c.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit';
   split.connect(chL, 0); split.connect(chR, 1); chL.connect(mono); chR.connect(mono);
   const trim = c.createGain(); mono.connect(trim);
@@ -436,7 +462,7 @@ export async function init() {
   const monGainS = c.createGain(); trimS.connect(monGainS);
   const click = c.createGain(); click.gain.value = 0.6; click.connect(c.destination);
   const monGain = c.createGain(); trim.connect(monGain); // écoute de la guitare (coupée pendant la lecture)
-  N = { ...b, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, trimS, inAn, cap, capS, click, monGain, monGainS, src: null, stream: null, monitorTo: null, monitorS: false };
+  N = { ...b, nAn, loud: -60, tunAn, outMute, mAn, split, chL, chR, trim, trimS, inAn, cap, capS, click, monGain, monGainS, src: null, stream: null, monitorTo: null, monitorS: false };
   return N;
 }
 
@@ -456,6 +482,7 @@ export async function connectInput(deviceId) {
   n.src.connect(n.split);
   if (ctx().state !== 'running') await ctx().resume();
   const tr = stream.getAudioTracks()[0];
+  tr.onended = () => { if (N.stream === stream) disconnectInput(); }; // carte son débranchée
   return { label: tr.label, deviceId: tr.getSettings().deviceId, channels: tr.getSettings().channelCount ?? 1 };
 }
 export function disconnectInput() {
@@ -473,7 +500,8 @@ export function tunerInput() {
   return { buf: tunBuf, sr: ctx().sampleRate };
 }
 // pédale accordeur allumée : la sortie est coupée pendant qu'on accorde
-export function setTunerMute(on) { if (N) N.outMute.gain.setTargetAtTime(on ? 0 : 1, ctx().currentTime, 0.02); }
+let tunerOn = false;
+export function setTunerMute(on) { tunerOn = on; if (N) N.outMute.gain.setTargetAtTime(on ? 0 : 1, ctx().currentTime, 0.02); }
 export function setInput({ channel, gainDb }) {
   if (!N) return;
   const c = ctx();
@@ -481,6 +509,20 @@ export function setInput({ channel, gainDb }) {
   smooth(N.chR.gain, channel === 'L' ? 0 : 1, c);
   smooth(N.trim.gain, 10 ** (gainDb / 20), c);
   smooth(N.trimS.gain, 10 ** (gainDb / 20), c);
+}
+// Mesure du souffle quand on ne joue pas : crête (dB) de chaque entrée, avant le réglage « Niveau d'entrée ».
+// steady = false si une corde a sonné pendant la mesure
+export async function measureNoise(seconds = 2.5) {
+  if (!N?.src) return null;
+  const buf = new Float32Array(4096); const pk = [[], []];
+  const end = performance.now() + seconds * 1000;
+  while (performance.now() < end) {
+    await new Promise((r) => setTimeout(r, 90));
+    N.nAn.forEach((an, i) => { an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v)); pk[i].push(m); });
+  }
+  const db = (v) => Math.max(-100, 20 * Math.log10(v + 1e-9));
+  const res = pk.map((l) => { const s = l.sort((x, y) => x - y); return { top: s[Math.floor(s.length * 0.95)], mid: s[s.length >> 1] }; });
+  return { in1: db(res[0].top), in2: db(res[1].top), steady: res.every((r) => r.top < 0.0005 || r.top < r.mid * 3) };
 }
 export const canPickOutput = () => typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 export async function setOutput(id) { if (canPickOutput()) await ctx().setSinkId(id === 'default' ? '' : id); }
@@ -504,7 +546,7 @@ export function levels() {
   N.mAn.getFloatTimeDomainData(rbuf);
   let sq = 0; for (let i = 0; i < rbuf.length; i++) sq += rbuf[i] * rbuf[i];
   const r = Math.sqrt(sq / rbuf.length);
-  N.loud = r > 1e-4 ? N.loud * 0.97 + (20 * Math.log10(r)) * 0.03 : N.loud;
+  N.loud = N.loud * 0.97 + Math.max(-60, 20 * Math.log10(r + 1e-9)) * 0.03;
   return { input: N.src ? peak(N.inAn) : 0, master: peak(N.mAn), tracks: tr, loud: N.loud, gr: N.glue.reduction, rev: peak(N.revAn), dly: peak(N.dlyAn) };
 }
 
@@ -532,7 +574,8 @@ function crossfades(clips) {
   for (let i = 0; i < s.length - 1; i++) {
     const a = s[i]; const b = s[i + 1];
     const ov = Math.min(a.start + a.len, b.start + b.len) - b.start;
-    if (ov > 0) { xf.get(a.id).out = Math.max(xf.get(a.id).out, ov); xf.get(b.id).in = Math.max(xf.get(b.id).in, ov); }
+    // une prise posée entièrement sur une autre : les deux s'entendent, sans fondu
+    if (ov > 0 && a.start < b.start && a.start + a.len < b.start + b.len) { xf.get(a.id).out = Math.max(xf.get(a.id).out, ov); xf.get(b.id).in = Math.max(xf.get(b.id).in, ov); }
   }
   return xf;
 }
@@ -557,12 +600,16 @@ function schedClip(c, input, cl, xf, t0, pos0, out, endPos = Infinity) {
 
 // ---------- Pistes ----------
 let revKeyNow = null;
+let live = null; // dernier état du projet : sert à rétablir volume et panoramique après une automation
 export function syncProject(p) {
+  live = p;
   if (!N) return;
   const c = ctx();
+  T.click = p.click;
+  if (T.playing && !T.rec) for (const g of [N.monGain, N.monGainS]) smooth(g.gain, p.monitorPlay ? 1 : 0, c);
   const solo = p.tracks.some((t) => t.solo);
   for (const t of p.tracks) {
-    if (!chains.has(t.id)) chains.set(t.id, makeChain(c, N.master, N.revIn, N.dlyIn));
+    if (!chains.has(t.id)) chains.set(t.id, makeChain(c, N.master, N.revIn, N.dlyIn, t.fx));
     chains.get(t.id).set(t, solo ? t.solo : !t.mute);
   }
   smooth(N.master.gain, p.master, c);
@@ -592,18 +639,26 @@ export function syncProject(p) {
 const T = { playing: false, rec: null, t0: 0, pos0: 0, srcs: [], timer: 0, nextBeat: 0, bpm: 120, beats: 4, click: true, end: Infinity };
 export const isPlaying = () => T.playing;
 export const isRecording = () => !!T.rec;
+// prise en cours : piste et point de départ (null pendant le décompte)
+export const recording = () => (T.rec && T.playing && ctx().currentTime >= T.t0 ? { track: T.rec.track, start: T.rec.start } : null);
 export function position() {
   if (!T.playing) return T.pos0;
-  const x = T.pos0 + (ctx().currentTime - T.t0);
-  return T.loop && x < T.loop.start ? T.loop.start : x;
+  return Math.max(T.pos0, T.pos0 + (ctx().currentTime - T.t0)); // pendant le décompte, le curseur attend
 }
-export function locate(s) { const was = T.playing; if (was) stopSources(); T.pos0 = Math.max(0, s); return was; }
+// place le curseur ; pendant un enregistrement, rien ne bouge (la prise resterait décalée)
+export function locate(s) {
+  if (T.rec) return false;
+  const was = T.playing;
+  if (was) stopSources();
+  T.pos0 = Math.max(0, s);
+  return was;
+}
 
-function tick(t, accent) {
+function tick(t, accent, mid = false) {
   const c = ctx();
-  const o = c.createOscillator(); o.frequency.value = accent ? 1760 : 1100;
+  const o = c.createOscillator(); o.frequency.value = accent ? 1760 : mid ? 1400 : 1100;
   const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(accent ? 0.5 : 0.3, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(accent ? 0.5 : mid ? 0.4 : 0.3, t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
   o.connect(g).connect(N.click); o.start(t); o.stop(t + 0.06);
 }
 function scheduler() {
@@ -618,7 +673,7 @@ function scheduler() {
     const at = T.t0 + (T.nextBeat * beat - T.pos0);
     if (at > c.currentTime + 0.12) break;
     if (T.loop && T.nextBeat * beat >= T.loop.end - 1e-6) break; // pas de clic après la fin de la boucle
-    if (at >= c.currentTime - 0.01 && (T.click || T.nextBeat < 0 || T.forceClick)) tick(at, ((T.nextBeat % T.beats) + T.beats) % T.beats === 0);
+    if (at >= c.currentTime - 0.01 && (T.click || T.nextBeat < 0 || T.forceClick)) { const k = ((T.nextBeat % T.beats) + T.beats) % T.beats; tick(at, k === 0, T.group > 0 && k % T.group === 0); }
     T.nextBeat++;
   }
   // bascule sur le tour suivant (les clics du tour en cours sont déjà programmés)
@@ -628,14 +683,27 @@ function scheduler() {
   }
   if (T.playing && position() > T.end) stop();
 }
+// Horloge du métronome et de la boucle, dans un Worker : le navigateur ne la ralentit pas quand on change d'onglet
+let pulse = null;
+function startPulse() {
+  stopPulse();
+  try {
+    if (!pulse) {
+      pulse = new Worker(URL.createObjectURL(new Blob(['let i; onmessage = (e) => { clearInterval(i); if (e.data) i = setInterval(() => postMessage(0), 25); };'], { type: 'application/javascript' })));
+      pulse.onmessage = () => { if (T.playing) scheduler(); };
+    }
+    pulse.postMessage(1);
+  } catch { pulse = null; T.timer = setInterval(scheduler, 25); }
+}
+function stopPulse() { clearInterval(T.timer); pulse?.postMessage(0); }
 function stopSources() {
+  T.pos0 = position();
   for (const s of T.srcs) { try { s.stop(); } catch { /* déjà fini */ } }
   T.srcs = [];
   T.loop = null; T.next = null;
   for (const g of N ? [N.monGain, N.monGainS] : []) g.gain.setTargetAtTime(1, ctx().currentTime, 0.02);
-  for (const t of T.tracks ?? []) chains.get(t.id)?.release(t);
-  clearInterval(T.timer);
-  T.pos0 = position();
+  for (const t of T.tracks ?? []) chains.get(t.id)?.release(live?.tracks.find((x) => x.id === t.id) ?? t);
+  stopPulse();
   T.playing = false;
 }
 
@@ -659,6 +727,7 @@ export function play(p, { countIn = 0 } = {}) {
   // en lecture seule, on n'écoute plus la guitare en direct (pas de souffle) ; à l'enregistrement, si
   for (const g of [N.monGain, N.monGainS]) g.gain.setTargetAtTime(T.recArm || p.monitorPlay ? 1 : 0, c.currentTime, 0.01);
   T.bpm = p.bpm; T.beats = p.beats; T.click = p.click;
+  T.group = (p.unit === 8 || !p.unit) && p.beats > 3 && p.beats % 3 === 0 ? 3 : 0; // 6/8, 9/8, 12/8 : accent léger toutes les 3 croches
   const beat = 60 / p.bpm;
   const pre = countIn * p.beats * beat;
   T.t0 = c.currentTime + 0.08 + pre;
@@ -673,7 +742,7 @@ export function play(p, { countIn = 0 } = {}) {
   T.forceClick = false;
   T.end = p.loopEnd ?? Infinity;
   T.playing = true;
-  T.timer = setInterval(scheduler, 25);
+  startPulse();
   scheduler();
 }
 
@@ -741,7 +810,7 @@ async function render(p, { only = null, raw = false, mastering = true, length } 
   for (const t of p.tracks) {
     if (!t.clips.length) continue;
     if (only && t.id !== only) continue;
-    const ch = makeChain(oc, b.master, b.revIn, b.dlyIn);
+    const ch = makeChain(oc, b.master, b.revIn, b.dlyIn, t.fx);
     await ch.ready(t);
     ch.set(t, only ? true : solo ? t.solo : !t.mute);
     ch.automate(t, 0, 0, 0);

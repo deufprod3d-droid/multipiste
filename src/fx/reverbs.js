@@ -30,4 +30,4 @@ export function revKey(type, model) {
   if (type && type !== 'auto' && REV[type]) return type;
   return BY_MODEL[model] ?? 'spring-court';
 }
-export const REV_CREDIT = 'Réverbs : OpenAIR (Univ. de York) via Reverb.js, Adventure Kid (CC BY 4.0)';
+export const REV_CREDIT = 'Réverbs : OpenAIR (Univ. de York) et Andi via Reverb.js (CC BY-SA, CC BY), Adventure Kid (CC BY 4.0)';

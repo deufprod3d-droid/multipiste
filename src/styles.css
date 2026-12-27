@@ -215,6 +215,7 @@ input[type=text], input[type=number] { background: #0e0f11; border: 1px solid va
 .hvol::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 12px; margin-top: -4px; border-radius: 3px; border: 1px solid #000;
   background: repeating-linear-gradient(90deg, #0000 0 3px, #0000002e 3px 4px), linear-gradient(#f0eee9, #b9b7b1); box-shadow: 0 2px 3px #000a, inset 0 0 0 1px #ffffff50; }
 .clip { border-radius: 4px; }
+.clip.recording { background: #ff3b3055; border-color: #ff3b30; box-shadow: 0 0 10px #ff3b3055; pointer-events: none; } .clip.recording .clip-name { color: #fff; }
 .clip-name { color: #000c; text-shadow: 0 1px 0 #ffffff40; }
 .strip { width: 86px; padding: 8px 5px; }
 .strip .knob { width: 48px; }
@@ -596,3 +597,22 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 6px; border-radius: 
 #audio-setup.in-ok .dot { background: #0b3d12; box-shadow: none; }
 #audio-setup.in-off { --tc: #ff7a66; }
 .logo-img { width: 30px; height: 30px; border-radius: 7px; display: block; box-shadow: 0 0 10px #3fa2ff33; }
+
+/* fenêtres peu hautes : pistes et console se partagent la place au lieu de se cacher */
+.arrange { overflow: hidden; }
+@media (max-height: 960px) {
+  .arrange.with-dock .arr-scroll { flex: 1 1 0; min-height: 110px; }
+  .dock { flex: 0 1 372px; min-height: 150px; }
+  .mixer.docked .strip { min-height: 300px; }
+  .hint { padding-top: 5px; padding-bottom: 5px; }
+}
+@media (max-height: 860px) { .dock { flex-basis: 318px; } }
+/* le mastering garde toute sa largeur dans la console du bas */
+.mixer.docked { width: max-content; min-width: 100%; }
+.mixer.docked .mastering { overflow-x: hidden; width: 222px; }
+.clipbar { row-gap: 2px; }
+.clipbar .knob { width: 70px; }
+.clipbar button { padding: 3px 8px; font-size: 12.5px; }
+
+/* aimant : trait montré quand une prise est collée à un bord */
+.stick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--acc); box-shadow: 0 0 8px var(--acc); pointer-events: none; z-index: 5; }

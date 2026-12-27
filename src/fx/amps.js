@@ -107,7 +107,7 @@ function biquad(c, type, f, q = 0.707, g = 0) {
   n.gain.value = g;
   return n;
 }
-const ramp = (p, v, c, tau = 0.015) => p.setTargetAtTime(v, c.currentTime, tau);
+const ramp = (p, v, c, tau = 0.015) => (c instanceof OfflineAudioContext ? p.setValueAtTime(v, 0) : p.setTargetAtTime(v, c.currentTime, tau));
 const lerpLog = (a, b, t) => a * (b / a) ** t;
 
 // Bloc ampli complet. p = { model, gain, bass, mid, treble, presence, cab: 'auto'|'off'|'ir' }
