@@ -76,10 +76,30 @@ function MixKnob({ size, ang, uid, off, cap = '#c9c5bd' }) {
   );
 }
 
-// kind : mix | glow | skirt | gold | chicken | chrome | cream | pedal
-export default function KnobArt({ kind, size, ang, ticks = true, ink = '#fff', off, cap }) {
+// Potard à anneau (piste Pads) : arc de couleur jusqu'à la valeur, cadran sombre
+function RingKnob({ size, ang, uid, off, cap = '#f0705a', from = -135 }) {
+  const c = size / 2; const big = size > 90;
+  const arc = (r, a, b) => { const [x1, y1] = P(c, c, r, Math.min(a, b)); const [x2, y2] = P(c, c, r, Math.max(a, b)); return `M${x1} ${y1} A${r} ${r} 0 ${Math.abs(b - a) > 180 ? 1 : 0} 1 ${x2} ${y2}`; };
+  const R = size * 0.43; const col = off ? '#555' : cap;
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true" className="knob-art ring">
+      <defs><radialGradient id={uid + 'k'} cx="45%" cy="30%" r="80%"><stop offset="0" stopColor="#3d3f42" /><stop offset=".6" stopColor="#232426" /><stop offset="1" stopColor="#151617" /></radialGradient></defs>
+      {[-135, 0, 135].map((a) => { const [x, y] = P(c, c, size * 0.485, a); return <circle key={a} cx={x} cy={y} r={size * 0.012} fill="#8a8c90" />; })}
+      <path d={arc(R, -135, 135)} fill="none" stroke="#0c0d0e" strokeWidth={size * 0.06} strokeLinecap="round" />
+      {Math.abs(ang - from) > 0.5 && <path d={arc(R, from, ang)} fill="none" stroke={col} strokeWidth={size * (big ? 0.045 : 0.055)} strokeLinecap="round" />}
+      <circle cx={c} cy={c + size * 0.02} r={size * 0.36} fill="#000" opacity=".5" />
+      <circle cx={c} cy={c} r={size * 0.35} fill={`url(#${uid}k)`} stroke="#000" />
+      <circle cx={c} cy={c} r={size * 0.29} fill="none" stroke={col} strokeWidth={big ? 2 : 1.6} />
+      <line x1={c} y1={c - size * 0.24} x2={c} y2={c - size * (big ? 0.2 : 0.14)} stroke={col} strokeWidth={big ? 2.5 : 2} strokeLinecap="round" transform={`rotate(${ang} ${c} ${c})`} />
+    </svg>
+  );
+}
+
+// kind : mix | ring | glow | skirt | gold | chicken | chrome | cream | pedal
+export default function KnobArt({ kind, size, ang, ticks = true, ink = '#fff', off, cap, from }) {
   const uid = useId().replace(/:/g, '');
   if (kind === 'mix') return <MixKnob size={size} ang={ang} uid={uid} off={off} cap={cap} />;
+  if (kind === 'ring') return <RingKnob size={size} ang={ang} uid={uid} off={off} cap={cap} from={from} />;
   if (kind === 'glow') return <GlowKnob size={size} ang={ang} uid={uid} off={off} />;
   const c = size / 2;
   const R = size * (ticks ? 0.33 : 0.42); // rayon du bouton

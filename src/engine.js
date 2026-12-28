@@ -1,6 +1,7 @@
-// Moteur audio du multipiste : entrée guitare, 8 pistes avec effets, transport, métronome, export.
+// Moteur audio de SiK.os : entrée guitare, 8 pistes avec effets, transport, métronome, export.
 import { createAmp, cabIRWanted } from './fx/amps.js';
 import { REV } from './fx/reverbs.js';
+import { voiceNow as padSound, padHeard, padGain, cutBy, bake, dedupe, snapTo } from './pads.js';
 
 let C = null;
 let N = null; // nœuds globaux
@@ -573,29 +574,35 @@ function crossfades(clips) {
   const s = [...clips].sort((a, b) => a.start - b.start);
   for (let i = 0; i < s.length - 1; i++) {
     const a = s[i]; const b = s[i + 1];
+    if (a.hits && b.hits) continue; // frappes de pads : les deux sonnent en entier
     const ov = Math.min(a.start + a.len, b.start + b.len) - b.start;
     // une prise posée entièrement sur une autre : les deux s'entendent, sans fondu
     if (ov > 0 && a.start < b.start && a.start + a.len < b.start + b.len) { xf.get(a.id).out = Math.max(xf.get(a.id).out, ov); xf.get(b.id).in = Math.max(xf.get(b.id).in, ov); }
   }
   return xf;
 }
+const clipKey = (c, xf) => [c.id, c.start, c.offset, c.len, c.gain, c.fin, c.fout, xf.in, xf.out].join();
 // programme une prise : source → volume de la prise (avec fondus) → piste
 // endPos : la lecture s'arrête là (fin de la boucle)
-function schedClip(c, input, cl, xf, t0, pos0, out, endPos = Infinity) {
+function schedClip(c, input, cl, xf, t0, pos0, out, endPos = Infinity, soft = 0) {
   const len = cl.len;
   if (!cl.buffer || cl.start + len <= pos0 || cl.start >= endPos) return;
   const local = Math.max(0, pos0 - cl.start);
   const when = t0 + Math.max(0, cl.start - pos0);
   const s = c.createBufferSource(); s.buffer = cl.buffer;
   const g = c.createGain();
-  s.connect(g).connect(input);
+  // en lecture : un volume à part, pour glisser d'un son à l'autre quand quelque chose change (resync)
+  const m = out ? c.createGain() : null;
+  if (m) { s.connect(g).connect(m).connect(input); if (soft) { m.gain.setValueAtTime(0, when); m.gain.linearRampToValueAtTime(1, when + soft); } } else s.connect(g).connect(input);
   const fin = Math.min(len, Math.max(cl.fin || 0, xf.in)); const fout = Math.min(len, Math.max(cl.fout || 0, xf.out));
   const env = (x) => (cl.gain ?? 1) * Math.max(0, Math.min(1, fin > 0 ? x / fin : 1, fout > 0 ? (len - x) / fout : 1));
   g.gain.setValueAtTime(env(local), when);
   [fin, len - fout, len].filter((x) => x > local).sort((a, b) => a - b)
     .forEach((x) => g.gain.linearRampToValueAtTime(env(x), t0 + (cl.start + x - pos0)));
-  s.start(when, (cl.offset || 0) + local, Math.min(len - local, endPos - Math.max(cl.start, pos0)));
-  if (out) { out.push(s); s.onended = () => { const i = out.indexOf(s); if (i >= 0) out.splice(i, 1); }; }
+  // prise de pads : le dernier sample finit de sonner (cymbale…), sauf s'il reste des frappes cachées après le bord
+  const ring = cl.hits && !fout && !cl.hits.some(([t]) => t >= (cl.offset || 0) + len - 0.001) ? Math.max(0, cl.buffer.duration - (cl.offset || 0) - len) : 0;
+  s.start(when, (cl.offset || 0) + local, Math.min(len + ring - local, endPos - Math.max(cl.start, pos0)));
+  if (out) { out.push(s); s.at = { id: cl.id, key: clipKey(cl, xf), buffer: cl.buffer, m, when, t0, pos0, end: Math.min(endPos, cl.start + len), pass: t0 }; s.onended = () => { const i = out.indexOf(s); if (i >= 0) out.splice(i, 1); }; }
 }
 
 // ---------- Pistes ----------
@@ -622,7 +629,7 @@ export function syncProject(p) {
   N.buses(p);
   // écoute de la guitare dans la piste armée (avec ses effets)
   const armed = p.tracks.find((t) => t.arm);
-  const to = armed && p.monitor ? chains.get(armed.id) : null;
+  const to = armed && armed.kind !== 'pads' && p.monitor ? chains.get(armed.id) : null;
   if (N.monitorTo !== to) {
     if (N.monitorTo) try { (N.monitorS ? N.monGainS : N.monGain).disconnect(N.monitorTo.input); } catch { /* déjà fait */ }
     N.monitorS = !!armed?.stereo;
@@ -678,6 +685,7 @@ function scheduler() {
   }
   // bascule sur le tour suivant (les clics du tour en cours sont déjà programmés)
   if (T.next && c.currentTime >= T.next.t0 - 0.1) {
+    T.prev = { t0: T.t0, pos0: T.pos0 };
     T.t0 = T.next.t0; T.pos0 = T.next.pos0; T.next = null;
     T.nextBeat = Math.ceil(T.pos0 / beat - 1e-6);
   }
@@ -700,7 +708,8 @@ function stopSources() {
   T.pos0 = position();
   for (const s of T.srcs) { try { s.stop(); } catch { /* déjà fini */ } }
   T.srcs = [];
-  T.loop = null; T.next = null;
+  for (const k of voices.keys()) hush(k, ctx().currentTime);
+  T.loop = null; T.next = null; T.prev = null;
   for (const g of N ? [N.monGain, N.monGainS] : []) g.gain.setTargetAtTime(1, ctx().currentTime, 0.02);
   for (const t of T.tracks ?? []) chains.get(t.id)?.release(live?.tracks.find((x) => x.id === t.id) ?? t);
   stopPulse();
@@ -716,6 +725,12 @@ function schedulePass(c, t0, pos0, endPos, now = t0) {
     ch.automate(t, t0, pos0, now);
     const xf = crossfades(t.clips);
     for (const cl of t.clips) schedClip(c, ch.input, cl, xf.get(cl.id), t0, pos0, T.srcs, endPos);
+    // enregistrement des pads en boucle : on réentend ce qu'on a joué aux tours d'avant
+    if (T.rec?.pads && T.rec.track === t.id && T.loop) {
+      const start = T.loop.start; const len = T.loop.end - start;
+      const hits = T.rec.hits.filter(([x]) => x >= start).map(([x, i, v]) => [x - start, i, v]);
+      if (hits.length) schedClip(c, ch.input, { start, offset: 0, len, hits, buffer: bake(hits, t, len) }, { in: 0, out: 0 }, t0, pos0, T.srcs, endPos);
+    }
   }
 }
 
@@ -735,7 +750,7 @@ export function play(p, { countIn = 0 } = {}) {
   T.next = null;
   // boucle active seulement en lecture, si le curseur est avant la fin de la zone
   const lp = p.loop;
-  T.loop = !countIn && !T.recArm && lp?.on && lp.end - lp.start > 0.2 && T.pos0 < lp.end ? { start: lp.start, end: lp.end } : null;
+  T.loop = (T.padArm || (!countIn && !T.recArm)) && lp?.on && lp.end - lp.start > 0.2 && T.pos0 < lp.end ? { start: lp.start, end: lp.end } : null;
   schedulePass(c, T.t0, T.pos0, T.loop ? T.loop.end : Infinity, c.currentTime);
   // premier temps à cliquer (décompte compris)
   T.nextBeat = Math.ceil(T.pos0 / beat - 1e-6) - countIn * p.beats;
@@ -746,16 +761,35 @@ export function play(p, { countIn = 0 } = {}) {
   scheduler();
 }
 
-export function record(p, onDone) {
-  if (!N?.cap || !N.src) return false;
+// la grille change pendant l'enregistrement : elle vaut pour les frappes suivantes
+export function recGrid(step, swing) { if (T.rec?.pads) Object.assign(T.rec, { step, swing }); }
+
+// fly : la lecture tourne déjà, on enregistre à la volée sans l'arrêter
+export function record(p, onDone, { step = 0, swing = 0, bar = 0, fly = false } = {}) {
   const armed = p.tracks.find((t) => t.arm);
-  if (!armed) return false;
-  T.recArm = true;
-  play(p, { countIn: p.countIn ? 1 : 0 });
-  T.recArm = false;
+  if (!N || !armed) return false;
+  if (armed.kind === 'pads') {
+    if (fly && T.playing) {
+      // la prise commence au début de la mesure en cours, pour rester calée
+      T.rec = { track: armed.id, start: Math.floor(position() / bar + 1e-6) * bar, onDone, pads: true, hits: [], step, swing, bar, loop: T.loop };
+      return true;
+    }
+    // pads : on retient les frappes, pas le son ; la boucle tourne pendant l'enregistrement
+    T.rec = null; T.padArm = true;
+    play(p, { countIn: p.countIn ? 1 : 0 });
+    T.padArm = false;
+    T.rec = { track: armed.id, start: T.pos0, onDone, pads: true, hits: [], step, swing, bar, loop: T.loop };
+    return true;
+  }
+  if (!N.cap || !N.src) return false;
+  let from = null; // à la volée : { at: heure audio, pos: place dans le morceau }
+  if (fly && T.playing && !T.loop) {
+    const at = ctx().currentTime + 0.03; from = { at, pos: T.pos0 + (at - T.t0) };
+    for (const g of [N.monGain, N.monGainS]) g.gain.setTargetAtTime(1, ctx().currentTime, 0.01);
+  } else { T.recArm = true; play(p, { countIn: p.countIn && !fly ? 1 : 0 }); T.recArm = false; }
   const c = ctx();
   const cap = armed.stereo && N.capS ? N.capS : N.cap;
-  T.rec = { track: armed.id, start: T.pos0, onDone, sr: c.sampleRate, cap };
+  T.rec = { track: armed.id, start: from?.pos ?? T.pos0, onDone, sr: c.sampleRate, cap };
   cap.port.onmessage = (e) => {
     const r = T.rec; T.rec = null;
     if (!r) return;
@@ -766,13 +800,143 @@ export function record(p, onDone) {
     chans.forEach((d, ch) => buf.copyToChannel(d, ch));
     r.onDone({ track: r.track, start: r.start, buffer: buf });
   };
-  cap.port.postMessage({ start: Math.round(T.t0 * c.sampleRate) });
+  cap.port.postMessage({ start: Math.round((from?.at ?? T.t0) * c.sampleRate) });
   return true;
 }
 
+// range les frappes d'un enregistrement de pads
+function finishPads(r, end) {
+  if (!r.hits.length) { r.onDone(null); return; }
+  const last = Math.max(...r.hits.map((h) => h[0]));
+  const start = r.loop ? Math.min(r.start, r.loop.start) : r.start;
+  const stopAt = r.loop && last < r.loop.end ? r.loop.end : Math.max(end, last + 0.05);
+  r.onDone({ track: r.track, start, len: stopAt - start, last: last - start, loop: !!r.loop, hits: r.hits.map(([t, i, v, raw]) => [t - start, i, v, raw - start]) });
+}
 export function stop() {
+  if (T.rec?.pads) {
+    const r = T.rec; const end = position();
+    if (T.playing) stopSources();
+    T.rec = null;
+    finishPads(r, end);
+    return;
+  }
   if (T.rec) T.rec.cap.port.postMessage({ stop: true });
   if (T.playing) stopSources();
+}
+// fin de l'enregistrement, la musique continue (pendant le décompte : tout s'arrête)
+export function punchOut() {
+  if (!T.rec) return;
+  if (!T.playing || (!T.prev && ctx().currentTime < T.t0)) { stop(); return; }
+  if (T.rec.pads) {
+    const r = T.rec; T.rec = null;
+    if (r.hits.length) T.merge = r.track; // ce qu'on vient de jouer va être repris par la prise
+    finishPads(r, position());
+    return;
+  }
+  T.rec.cap.port.postMessage({ stop: true });
+  for (const g of [N.monGain, N.monGainS]) g.gain.setTargetAtTime(live?.monitorPlay ? 1 : 0, ctx().currentTime, 0.02);
+}
+
+// quelque chose a changé pendant la lecture (réglage de pad, frappe, prise déplacée…) :
+// on remplace seulement ce qui a changé, à sa place, sans arrêter le morceau
+const SWAP = 0.008;
+export function resync(p) {
+  if (!T.playing) return;
+  const c = ctx(); const at = c.currentTime + 0.012;
+  T.tracks = p.tracks;
+  const want = new Map();
+  for (const t of p.tracks) { const xf = crossfades(t.clips); for (const cl of t.clips) want.set(cl.id, { t, cl, xf: xf.get(cl.id), key: clipKey(cl, xf.get(cl.id)) }); }
+  const ok = new Set(); // prises déjà justes, tour par tour
+  for (const s of [...T.srcs]) {
+    const a = s.at;
+    if (!a) { if (s.extra && T.merge && !T.rec) { try { s.stop(); } catch { /* déjà fini */ } } continue; }
+    const w = want.get(a.id); const same = w?.key === a.key;
+    if (a.id === undefined && T.rec) continue; // tours d'avant, pendant l'enregistrement
+    // identique, ou il ne reste que la fin qui résonne
+    if (same && (w.cl.buffer === a.buffer || a.pos0 + (at - a.t0) >= a.end - SWAP)) { ok.add(a.id + '|' + a.pass); continue; }
+    s.at = null;
+    if (a.when > at) { a.m.disconnect(); s.stop(); continue; } // pas encore commencée
+    a.m.gain.cancelScheduledValues(at); a.m.gain.setValueAtTime(1, at); a.m.gain.linearRampToValueAtTime(0, at + SWAP);
+    s.stop(at + SWAP + 0.002);
+  }
+  if (T.merge && !T.rec) { for (const k of [...voices.keys()]) if (k.startsWith(T.merge + '|')) hush(k, at); T.merge = null; }
+  const endPos = T.loop ? T.loop.end : Infinity;
+  const passes = [T.prev && at < T.t0 ? T.prev : null, T, T.next].filter(Boolean).map((x) => ({ t0: x.t0, pos0: x.pos0 }));
+  for (const { t0, pos0 } of passes) {
+    const when = Math.max(at, t0); const pos = pos0 + (when - t0);
+    if (pos >= endPos) continue;
+    for (const [id, w] of want) {
+      const ch = chains.get(w.t.id);
+      if (!ch || ok.has(id + '|' + t0)) continue;
+      const n = T.srcs.length;
+      schedClip(c, ch.input, w.cl, w.xf, when, pos, T.srcs, endPos, pos > w.cl.start ? SWAP : 0);
+      if (T.srcs.length > n) T.srcs[n].at.pass = t0;
+    }
+  }
+}
+
+// ---------- Pads ----------
+const voices = new Map(); // piste|pad → voix en cours
+function hush(k, at) {
+  const v = voices.get(k); if (!v) return;
+  voices.delete(k);
+  v.g.gain.cancelScheduledValues(at); v.g.gain.setTargetAtTime(0, at, 0.0015);
+  try { v.s.stop(at + 0.02); } catch { /* déjà fini */ }
+}
+export const lastHit = Array(16).fill(-1e9); // pour allumer le pad à l'écran
+// frappe d'un pad ; late = secondes écoulées depuis le vrai coup (retard du navigateur)
+export function strike(t, i, v, late = 0) {
+  lastHit[i] = performance.now();
+  const ch = N && chains.get(t.id); const pad = t.pads?.[i]; const b = padHeard(t.pads, i) ? padSound(pad, t.heat ?? 0) : null;
+  if (!ch) return false;
+  const c = ctx(); const now = c.currentTime;
+  if (c.state !== 'running') c.resume();
+  const voice = (at) => {
+    const s = c.createBufferSource(); s.buffer = b;
+    const g = c.createGain(); g.gain.value = padGain(pad, v);
+    s.connect(g).connect(ch.input); s.start(at);
+    return { s, g };
+  };
+  if (b) {
+    for (const j of cutBy(t.pads, i)) hush(t.id + '|' + j, now);
+    const x = voice(0); const k = t.id + '|' + i;
+    voices.set(k, x); x.s.onended = () => { if (voices.get(k) === x) voices.delete(k); };
+  }
+  const r = T.rec;
+  if (!r?.pads || r.track !== t.id || !T.playing || !b) return !!b;
+  // place dans le morceau : on joue en rythme avec ce qu'on entend, donc on retire le délai de sortie
+  const at = now - late - (c.baseLatency || 0) - (c.outputLatency || 0);
+  const old = at < T.t0 && T.prev; const ref = old ? T.prev : T;
+  let raw = ref.pos0 + (at - ref.t0);
+  if (raw < r.start - 0.15 && !old) return true; // pendant le décompte : on entend, on n'enregistre pas
+  raw = Math.max(r.start, raw);
+  let q = r.step ? snapTo(raw, r.step, r.swing, r.bar) : raw;
+  if (q < r.start - 1e-6) q = r.start;
+  if (T.loop && q >= T.loop.end - 1e-3) { q -= T.loop.end - T.loop.start; raw -= T.loop.end - T.loop.start; }
+  r.hits = dedupe([...r.hits, [q, i, v, raw]]);
+  // le tour suivant est déjà programmé : on y ajoute cette frappe
+  if (T.loop && (T.next || old) && q >= T.loop.start) {
+    const n = T.next ?? T; const when = n.t0 + (q - n.pos0);
+    if (when > now + 0.03) { const x = voice(when); x.s.extra = true; T.srcs.push(x.s); x.s.onended = () => { const k = T.srcs.indexOf(x.s); if (k >= 0) T.srcs.splice(k, 1); }; }
+  }
+  return true;
+}
+// pré-écoute d'un sample (explorateur), hors des pistes
+let heardNow = null;
+export function preview(buffer, vol = 0.8) {
+  stopPreview();
+  if (!N) return;
+  const c = ctx(); if (c.state !== 'running') c.resume();
+  const s = c.createBufferSource(); s.buffer = buffer;
+  const g = c.createGain(); g.gain.value = vol;
+  s.connect(g).connect(N.outMute); s.start();
+  heardNow = { s, g }; s.onended = () => { if (heardNow?.s === s) heardNow = null; };
+}
+export function previewVol(v) { if (heardNow) heardNow.g.gain.setTargetAtTime(v, ctx().currentTime, 0.01); }
+export function stopPreview() {
+  if (!heardNow) return;
+  const { s, g } = heardNow; heardNow = null;
+  const t = ctx().currentTime; g.gain.setTargetAtTime(0, t, 0.003); try { s.stop(t + 0.03); } catch { /* fini */ }
 }
 
 // ---------- Export du mixage en WAV ----------

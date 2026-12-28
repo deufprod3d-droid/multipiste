@@ -10,8 +10,8 @@ export default defineConfig({
       injectRegister: null, // enregistré à la main dans main.jsx, avec repli silencieux
       includeAssets: ['apple-touch-icon.png', 'favicon-32.png', 'logo.png'],
       manifest: {
-        name: 'Multipiste',
-        short_name: 'Multipiste',
+        name: 'SiK.os',
+        short_name: 'SiK.os',
         description: 'Enregistreur 8 pistes pour guitare, avec amplis, effets, console de mixage et mastering.',
         lang: 'fr',
         start_url: './',
@@ -23,7 +23,7 @@ export default defineConfig({
         icons: [
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'pwa-masque-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {

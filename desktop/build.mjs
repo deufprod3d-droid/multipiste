@@ -40,14 +40,15 @@ fs.writeFileSync(index, html);
 
 // 3. le logiciel
 for (const f of ['main.cjs', 'icon.ico']) fs.copyFileSync(path.join(here, f), path.join(src, f));
+// « Multipiste », l'ancien nom, désigne le dossier de Windows où sont les morceaux et les kits : ne pas le changer
 fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ name: 'multipiste', productName: 'Multipiste', version, main: 'main.cjs' }));
 const electronVersion = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8')).devDependencies.electron;
 const [made] = await packager({
   dir: src, out: path.join(out, 'app'), overwrite: true, platform: 'win32', arch: 'x64', electronVersion,
-  name: 'Multipiste', executableName: 'Multipiste', icon: path.join(here, 'icon.ico'), asar: true, prune: false,
-  win32metadata: { ProductName: 'Multipiste', FileDescription: 'Multipiste' },
+  name: 'SiKos', executableName: 'SiKos', icon: path.join(here, 'icon.ico'), asar: true, prune: false,
+  win32metadata: { ProductName: 'SiK.os', FileDescription: 'SiK.os' },
 });
-const final = path.join(out, 'Multipiste');
+const final = path.join(out, 'SiKos');
 fs.rmSync(final, { recursive: true, force: true });
 fs.renameSync(made, final);
 // seules les langues utiles : le zip est plus léger
@@ -55,7 +56,7 @@ for (const f of fs.readdirSync(path.join(final, 'locales'))) if (!/^(fr|en-US)\.
 fs.copyFileSync(path.join(here, 'LISEZ-MOI.txt'), path.join(final, 'LISEZ-MOI.txt'));
 
 // 4. le zip (tar est fourni avec Windows)
-const zip = path.join(out, `Multipiste-v.${version.replace(/(\.0)+$/, '')}.zip`);
+const zip = path.join(out, `SiKos-v.${version.replace(/(\.0)+$/, '')}.zip`);
 fs.rmSync(zip, { force: true });
-execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-a', '-c', '-f', zip, '-C', out, 'Multipiste'], { stdio: 'inherit' });
+execFileSync(path.join(process.env.SystemRoot, 'System32/tar.exe'), ['-a', '-c', '-f', zip, '-C', out, 'SiKos'], { stdio: 'inherit' });
 console.log(zip, (fs.statSync(zip).size / 1e6).toFixed(0) + ' Mo');

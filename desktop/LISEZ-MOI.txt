@@ -1,23 +1,29 @@
-MULTIPISTE v.1.2 POUR WINDOWS
+SiK.os v.1.6.1 POUR WINDOWS
 =============================
 
 INSTALLER
 1. Clic droit sur le fichier zip, puis « Extraire tout ».
-2. Mets le dossier « Multipiste » où tu veux (par exemple dans Documents).
-3. Ouvre ce dossier et double-clique sur Multipiste.exe.
-   Ne lance pas Multipiste.exe directement depuis le zip : il ne marcherait pas.
+2. Mets le dossier « SiKos » où tu veux (par exemple dans Documents).
+3. Ouvre ce dossier et double-clique sur SiKos.exe.
+   Ne lance pas SiKos.exe directement depuis le zip : il ne marcherait pas.
 
 Si Windows affiche « Windows a protégé votre ordinateur » :
 clique sur « Informations complémentaires », puis « Exécuter quand même ».
 Ce message apparaît parce que le logiciel n'a pas de signature payante.
 
 RACCOURCI SUR LE BUREAU
-Clic droit sur Multipiste.exe > Afficher d'autres options > Envoyer vers > Bureau.
+Clic droit sur SiKos.exe > Afficher d'autres options > Envoyer vers > Bureau.
 
 REPRENDRE LES MORCEAUX DU SITE WEB
 Les morceaux du navigateur ne passent pas tout seuls dans le logiciel.
-1. Sur le site : ouvre le morceau, puis Ctrl + S (fichier .multipiste).
+1. Sur le site : ouvre le morceau, puis Ctrl + S (fichier .sikos ou .multipiste).
 2. Dans le logiciel : Ctrl + O, puis choisis ce fichier.
+
+SI TU AVAIS « MULTIPISTE »
+SiK.os est son nouveau nom. Tes morceaux et tes kits sont repris tout seuls,
+et les anciens fichiers .multipiste s'ouvrent toujours avec Ctrl + O.
+Une fois que tu les as retrouvés, tu peux supprimer l'ancien dossier
+« Multipiste » et son raccourci.
 
 TES MORCEAUX
 Ils sont gardés sur ce PC, pas dans le dossier du logiciel. Tu peux donc
@@ -26,6 +32,11 @@ Fais quand même Ctrl + S sur ceux qui comptent.
 Si tu donnes le zip à quelqu'un, il ne contient aucun de tes morceaux.
 
 DÉSINSTALLER
-Supprime le dossier « Multipiste ».
+Supprime le dossier « SiKos ».
+
+ANIMATION D'ALLUMAGE ET D'EXTINCTION
+Un clic ou une touche la passe ; un deuxième clic sur la croix ferme tout de
+suite. Pour la couper, ou couper seulement son son :
+Réglages audio, tout en bas.
 
 F11 : plein écran.   F1 : mode d'emploi.

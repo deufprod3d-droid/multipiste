@@ -1,5 +1,6 @@
 // Projet : 8 pistes, réglages, et sauvegarde dans le navigateur (IndexedDB)
 import { ctx, MASTER_PRESETS } from './engine.js';
+import { samples, emptyPads, freshen } from './pads.js';
 
 export const COLORS = ['#ff5b3a', '#f2b233', '#7bd35a', '#33c7b4', '#3fa2ff', '#8f7bff', '#e05bd6', '#c9c2b8'];
 export const defaultFx = () => ({
@@ -19,15 +20,16 @@ export const defaultFx = () => ({
   reverb: 0.15,
   dsend: 0,
 });
-// types de piste : guitare (mono, ampli) ; batterie électronique et ligne stéréo (sans ampli)
+// types de piste : guitare (mono, ampli) ; batterie électronique et ligne stéréo (sans ampli) ; pads (samples)
 export function trackKind(t, kind) {
   const was = t.kind ?? (t.stereo ? 'line' : 'guitar');
   if (kind === was) return t;
   // retour à la guitare : on retrouve l'ampli, les pédales et le nom d'avant
-  if (kind === 'guitar') return { ...t, kind, stereo: false, fx: t.guitar?.fx ?? defaultFx(), name: t.guitar && /^(Batterie|Stéréo)$/.test(t.name) ? t.guitar.name : t.name, guitar: null };
+  if (kind === 'guitar') return { ...t, kind, stereo: false, fx: t.guitar?.fx ?? defaultFx(), name: t.guitar && /^(Batterie|Stéréo|Pads)$/.test(t.name) ? t.guitar.name : t.name, guitar: null };
   const f = defaultFx();
   if (was === 'guitar') t = { ...t, guitar: { fx: t.fx, name: t.name } };
-  const auto = /^(Guitare|Piste) \d+$|^(Batterie|Stéréo)$/.test(t.name); // nom donné par l'app, pas par toi
+  const auto = /^(Guitare|Piste) \d+$|^(Batterie|Stéréo|Pads)$/.test(t.name); // nom donné par l'app, pas par toi
+  if (kind === 'pads') return { ...t, kind, stereo: true, name: auto ? 'Pads' : t.name, pads: t.pads ?? emptyPads(), fx: { ...f, amp: { ...f.amp, model: 'none' }, reverb: 0.05 } };
   if (kind === 'drums') return { ...t, kind, stereo: true, name: auto ? 'Batterie' : t.name,
     fx: { ...f, amp: { ...f.amp, model: 'none' }, comp: { on: true, th: -22 }, eq: { on: true, g: [2, 0, -2, 0, 1, 2] }, reverb: 0.08 } };
   return { ...t, kind, stereo: true, name: auto ? 'Stéréo' : t.name, fx: { ...f, amp: { ...f.amp, model: 'none' }, reverb: 0.05 } };
@@ -42,7 +44,7 @@ let dbp = null;
 function db() {
   if (!dbp) {
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('multipiste', 1);
+      const r = indexedDB.open('multipiste', 1); // ancien nom de l'app : ne pas le changer, les morceaux y sont
       r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('audio'); };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -63,6 +65,8 @@ async function tx(store, mode, fn) {
 const songId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const get = (store, k) => tx(store, 'readonly', (s) => s.get(k));
 const put = (store, k, v) => tx(store, 'readwrite', (s) => s.put(v, k));
+export const kvGet = (k) => get('kv', k).catch(() => null);
+export const kvPut = (k, v) => put('kv', k, v);
 
 // liste des morceaux : [{ id, name, updated }]
 // Lecture, changement et écriture se font dans UNE seule transaction : deux sauvegardes en même temps
@@ -147,12 +151,14 @@ export function contentKey(p) {
 async function hydrate(meta, audioOf) {
   const c = ctx();
   const bufs = new Map();
+  for (const t of meta.tracks) for (const q of t.pads ?? []) if (q && !samples.has(q.aid)) { const a = await audioOf(q.aid); if (a) samples.set(q.aid, toBuffer(c, a)); }
   for (const t of meta.tracks) {
     t.fx = { ...defaultFx(), ...t.fx };
     t.auto = { vol: [], pan: [], ...t.auto };
     if (t.autoRead == null) t.autoRead = true;
     const clips = [];
     for (const cl of t.clips) {
+      if (cl.hits) { clips.push(cl); continue; } // prise de pads : son refait juste après, à partir des frappes
       const aid = cl.aid ?? cl.id;
       if (!bufs.has(aid)) {
         const a = await audioOf(aid);
@@ -163,6 +169,7 @@ async function hydrate(meta, audioOf) {
       clips.push({ offset: 0, len: b.duration, gain: 1, fin: 0, fout: 0, ...cl, aid, buffer: b });
     }
     t.clips = clips;
+    Object.assign(t, freshen(t));
   }
   const base = newProject();
   // anciens morceaux : mastering « Aucun » avec des potards qui n'étaient pas à zéro
@@ -182,14 +189,16 @@ export async function loadProject(id) {
 export async function deleteSong(id) {
   const meta = await get('kv', 'project:' + id).catch(() => null);
   if (meta) for (const t of meta.tracks) for (const cl of t.clips) await deleteAudio(cl.aid ?? cl.id);
+  if (meta) for (const t of meta.tracks) for (const q of t.pads ?? []) if (q) { samples.delete(q.aid); await deleteAudio(q.aid); }
   return editSongs((list, s) => { s.delete('project:' + id); return list.filter((x) => x.id !== id); });
 }
 
-// ---------- Fichier .multipiste (projet complet : réglages + son des prises) ----------
+// ---------- Fichier .sikos, avant .multipiste (projet complet : réglages + son des prises) ----------
 // format : « MPST1 », longueur du JSON (4 octets), JSON, puis le son de chaque prise en 16 bits
 export function projectToFile(p) {
   const audio = new Map();
-  for (const t of p.tracks) for (const cl of t.clips) if (cl.buffer && !audio.has(cl.aid)) audio.set(cl.aid, cl.buffer);
+  for (const t of p.tracks) for (const cl of t.clips) if (cl.buffer && !cl.hits && !audio.has(cl.aid)) audio.set(cl.aid, cl.buffer);
+  for (const t of p.tracks) for (const q of t.pads ?? []) if (q && samples.has(q.aid)) audio.set(q.aid, samples.get(q.aid));
   const list = []; let off = 0;
   for (const [aid, b] of audio) { const ch = Math.min(2, b.numberOfChannels); let g = 1; for (let k = 0; k < ch; k++) for (const v of b.getChannelData(k)) { const a = Math.abs(v); if (a > g) g = a; } list.push({ aid, sr: b.sampleRate, n: b.length, ch, off, g }); off += b.length * 2 * ch; }
   const meta = { app: 'multipiste', v: 1, audio: list, project: { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map(({ buffer, ...rest }) => rest) })) } };
@@ -208,7 +217,7 @@ export function projectToFile(p) {
   return new Blob([out], { type: 'application/octet-stream' });
 }
 
-// ouvre un fichier .multipiste : il devient un nouveau morceau de la liste
+// ouvre un fichier .sikos (ou un ancien .multipiste) : il devient un nouveau morceau de la liste
 export async function projectFromFile(arrayBuffer) {
   const u8 = new Uint8Array(arrayBuffer);
   if (new TextDecoder().decode(u8.subarray(0, 5)) !== 'MPST1') throw new Error('format');
@@ -230,8 +239,36 @@ export async function projectFromFile(arrayBuffer) {
     await put('audio', nid, { sr: a.sr, data: chans[0], ...(chans[1] ? { data2: chans[1] } : {}) });
   }
   const pr = meta.project;
-  for (const t of pr.tracks) t.clips = t.clips.map((cl) => ({ ...cl, aid: remap.get(cl.aid ?? cl.id) }));
+  for (const t of pr.tracks) {
+    t.clips = t.clips.map((cl) => (cl.hits ? cl : { ...cl, aid: remap.get(cl.aid ?? cl.id) }));
+    if (t.pads) t.pads = t.pads.map((q) => (q && remap.has(q.aid) ? { ...q, aid: remap.get(q.aid) } : null));
+  }
   const q = await hydrate({ ...pr, id }, (aid) => get('audio', aid));
   await saveMeta(q);
   return q;
+}
+
+// ---------- Kits de pads gardés pour tous les morceaux ----------
+// chaque kit garde sa propre copie des sons : effacer un morceau ne l'abîme pas
+const pcm = (b) => ({ sr: b.sampleRate, data: b.getChannelData(0), ...(b.numberOfChannels > 1 ? { data2: b.getChannelData(1) } : {}) });
+export const listKits = async () => (await kvGet('kits')) ?? [];
+export async function saveKit(name, pads) {
+  const list = await listKits(); const id = list.find((k) => k.name === name)?.id ?? songId();
+  await kvPut('kit:' + id, pads.map((q) => (q && samples.has(q.aid) ? { ...q, audio: pcm(samples.get(q.aid)) } : null)));
+  await kvPut('kits', [...list.filter((k) => k.id !== id), { id, name }].sort((a, b) => a.name.localeCompare(b.name)));
+}
+export async function loadKit(id) {
+  const kit = await kvGet('kit:' + id); if (!kit) return null;
+  const out = [];
+  for (const q of kit) {
+    if (!q) { out.push(null); continue; }
+    const { audio, ...rest } = q; const aid = 'k' + songId();
+    samples.set(aid, toBuffer(ctx(), audio)); await put('audio', aid, audio);
+    out.push({ ...rest, aid });
+  }
+  return out;
+}
+export async function deleteKit(id) {
+  await tx('kv', 'readwrite', (s) => s.delete('kit:' + id));
+  await kvPut('kits', (await listKits()).filter((k) => k.id !== id));
 }

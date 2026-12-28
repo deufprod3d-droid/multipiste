@@ -1,8 +1,8 @@
 {
   "name": "multipiste-windows",
   "private": true,
-  "version": "1.2.0",
-  "description": "Fabrique la version Windows du Multipiste (Electron) et son zip",
+  "version": "1.6.1",
+  "description": "Fabrique la version Windows de SiK.os (Electron) et son zip",
   "type": "module",
   "scripts": {
     "build": "node build.mjs"

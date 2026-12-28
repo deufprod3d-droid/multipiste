@@ -3,7 +3,7 @@ import { MODELS, IRS, IR_SETS, CABS, cabKey } from './fx/amps.js';
 import { useEffect, useState } from 'react';
 import Knob, { ten, pct, dec, db, panTxt } from './Knob.jsx';
 import * as E from './engine.js';
-import { trackKind, defaultFx } from './project.js';
+import { defaultFx } from './project.js';
 import { detectPitch, noteName } from './pitch.js';
 
 // habillage de chaque modèle d'ampli : tissu, façade, boutons
@@ -267,7 +267,7 @@ export default function FxBoard({ t, setT, p, lv, snaps, setSnaps, tuner, setTun
 const VCable = () => (
   <svg className="vcable" viewBox="0 0 40 34" aria-hidden="true"><path d="M20 0 C 20 12, 28 14, 28 17 S 20 22, 20 34" /></svg>
 );
-export function FxColumn({ t, setT, p, tuner, setTuner }) {
+export function FxColumn({ t, setT, p, tuner, setTuner, setKind, children }) {
   if (!t) return <aside className="fxcol"><p className="muted">Choisis une piste.</p></aside>;
   const f = t.fx;
   const fx = (k, sub) => (v) => setT({ fx: { ...f, [k]: sub ? { ...f[k], [sub]: v } : v } });
@@ -283,18 +283,19 @@ export function FxColumn({ t, setT, p, tuner, setTuner }) {
     <aside className="fxcol" aria-label={'Effets de ' + t.name}>
       <div className="fxcol-title" style={{ '--c': t.color }}><i /> <b>{t.name}</b>{t.stereo && <em className="st-badge">STÉRÉO</em>}</div>
       <label className="kind-pick">Type de piste
-        <select id="track-kind" value={t.kind ?? (t.stereo ? 'line' : 'guitar')} onChange={(e) => { const n = trackKind(t, e.target.value); setT({ kind: n.kind, stereo: n.stereo, name: n.name, fx: n.fx, guitar: n.guitar }); }}>
+        <select id="track-kind" value={t.kind ?? (t.stereo ? 'line' : 'guitar')} onChange={(e) => setKind(e.target.value)}>
           <option value="guitar">🎸 Guitare (mono)</option>
           <option value="drums">🥁 Batterie électronique (stéréo)</option>
           <option value="line">🎹 Clavier ou autre (stéréo)</option>
+          <option value="pads">🟧 Pads (boîte à rythmes, MPC)</option>
         </select>
       </label>
-      {t.stereo && <p className="kind-help">Choisis ta batterie ou ta carte son dans <b>Réglages audio</b>, puis enregistre comme d’habitude.</p>}
+      {children}
+      {t.stereo && t.kind !== 'pads' && <p className="kind-help">Choisis ta batterie ou ta carte son dans <b>Réglages audio</b>, puis enregistre comme d’habitude.</p>}
       <CatLegend />
       <div className="fxcol-chain">
-        <span className="fxcol-in">{t.stereo ? 'Entrée' : 'Guitare'} ↓</span>
-        <TunerPedal on={tuner} setOn={setTuner} />
-        <VCable />
+        <span className="fxcol-in">{t.kind === 'pads' ? 'Pads' : t.stereo ? 'Entrée' : 'Guitare'} ↓</span>
+        {t.kind !== 'pads' && <><TunerPedal on={tuner} setOn={setTuner} /><VCable /></>}
         {pl.pre.flatMap((x) => [x, <VCable key={'c' + x.key} />])}
         {/* tête d'ampli compacte */}
         <div className={'head mini ' + look.tolex + (ampOn ? '' : ' off')}>

@@ -37,7 +37,7 @@ export default function Knob({ id, label, value, min = 0, max = 1, step = 0.01, 
           const m = { ArrowUp: k, ArrowRight: k, ArrowDown: -k, ArrowLeft: -k }[e.key];
           if (m) { e.preventDefault(); e.stopPropagation(); set(value + m); }
         }}>
-        <KnobArt kind={kind} size={size} ang={ang} off={disabled} cap={cap} ink={ink} ticks={kind !== "pedal"} />
+        <KnobArt kind={kind} size={size} ang={ang} off={disabled} cap={cap} ink={ink} from={min < 0 && max > 0 ? -135 - (270 * min) / (max - min) : -135} ticks={kind !== "pedal"} />
       </div>
       <span className="knob-label">{label}</span>
       <b className="knob-num">{fmt(value)}</b>

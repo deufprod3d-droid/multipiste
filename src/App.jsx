@@ -2,10 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useLayoutEffect } fr
 import * as E from './engine.js';
 import { MODELS, IR_CREDIT } from './fx/amps.js';
 import { REVERBS, REV_GROUPS, REV_CREDIT } from './fx/reverbs.js';
-import { saveMeta, saveAudio, deleteAudio, loadProject, listSongs, deleteSong, blankProject, contentKey, projectToFile, projectFromFile } from './project.js';
+import { saveMeta, saveAudio, deleteAudio, loadProject, listSongs, deleteSong, blankProject, contentKey, projectToFile, projectFromFile, trackKind, listKits, saveKit, loadKit, deleteKit } from './project.js';
+import { samples, forget, refresh, emptyPads, freshen, mergeTake, hitClip, tidyHits, reswing, stretch, stepOf, cleanName, isHat, PAD0, PAD_COLORS, QUANT } from './pads.js';
+import * as M from './midi.js';
+import { PadPanel, PadStudio, Browser, HitEditor, Hits } from './Pads.jsx';
 import Knob, { pct, dec, db, panTxt, CAP } from './Knob.jsx';
 import FxBoard, { FxColumn } from './FxBoard.jsx';
 import Manual from './Manual.jsx';
+import * as I from './intro.js';
 
 const HEAD = 236;   // largeur des en-têtes de pistes
 const ROW = 76;     // hauteur d'une piste (64 quand la console est en bas)
@@ -105,6 +109,7 @@ function AudioSetup({ p, upd, onClose, lv }) {
   const [gain, setGain] = useState(+(localStorage.getItem('mp-gain') ?? 0));
   const [info, setInfo] = useState(E.inputOn() ? { ok: true } : null);
   const [err, setErr] = useState('');
+  const [intro, setIntro] = useState(I.introOn()); const [introSon, setIntroSon] = useState(I.introSound());
   const refresh = () => E.listDevices().then(setDev).catch(() => {});
   useEffect(() => {
     refresh();
@@ -176,6 +181,16 @@ function AudioSetup({ p, upd, onClose, lv }) {
         <p className="muted small">Décoché, la guitare en direct est coupée pendant la lecture : plus de souffle de la carte son par-dessus tes pistes.</p>
         {err && <p className="warn">{err}</p>}
         <p className="muted small">Choisis ta carte son en entrée ET en sortie, et branche le casque dessus. Délai total ≈ {E.latencyMs()} ms (compensé automatiquement à l’enregistrement).</p>
+        <h3>Animation d’allumage et d’extinction</h3>
+        <label className="toggle"><input type="checkbox" id="intro-on" checked={intro} onChange={(e) => { setIntro(e.target.checked); I.setIntro(e.target.checked); }} /> Montrer l’animation {APP ? 'à l’ouverture et à la fermeture' : 'à l’ouverture'}</label>
+        <label className="toggle"><input type="checkbox" id="intro-son" checked={introSon} disabled={!intro} onChange={(e) => { setIntroSon(e.target.checked); I.setIntroSound(e.target.checked); }} /> Avec le son</label>
+        {intro && (I.lessMotion() ? <p className="muted small">Windows est réglé pour réduire les animations : elle ne se joue pas.</p> : (
+          <div className="row">
+            <button type="button" id="intro-voir" disabled={E.isRecording()} onClick={() => { E.stop(); I.playOn(); }}>▶ Voir l’allumage</button>
+            <button type="button" id="intro-voir-fin" disabled={E.isRecording()} onClick={() => { E.stop(); I.playOff(); }}>▶ Voir l’extinction</button>
+          </div>
+        ))}
+        <p className="muted small">Un clic ou une touche passe l’animation.{APP ? '' : ' Sur le site, le navigateur peut couper le son à l’ouverture, et l’extinction n’existe que dans le logiciel Windows.'}</p>
       </div>
     </div>
   );
@@ -366,6 +381,25 @@ export default function App() {
     if (b && b.id === q.id) blank.current = null;
     if (!(await saveMeta(q))) setMsg(NOSAVE);
   };
+  // l'app est affichée : l'animation d'allumage peut finir
+  useEffect(() => { if (p) I.ready(); }, [!p]);
+  // fermeture du logiciel Windows (desktop/main.cjs) : la prise en cours est finie et gardée, le morceau aussi
+  const takeSaved = useRef(null); // son de la dernière prise, en cours d'écriture
+  const finish = async () => {
+    const nap = (ms) => new Promise((r) => { setTimeout(r, ms); });
+    if (E.isRecording()) { E.stop(); for (let i = 0; i < 300 && E.isRecording(); i++) await nap(20); } else if (E.isPlaying()) E.stop();
+    await nap(60); // la prise finie est posée dans le morceau
+    await takeSaved.current;
+    if (pRef.current) await keep(pRef.current);
+  };
+  useEffect(() => {
+    window.sikos = {
+      recording: () => E.isRecording(),
+      save: () => finish(),
+      close: (quick) => { const done = finish(); return (quick ? done : I.playOff(done, { leave: true })).then(() => true); },
+    };
+    return () => { delete window.sikos; };
+  }, []);
   // moteur prêt dès le premier clic
   const started = useRef(null);
   const boot = useCallback(() => (started.current ??= (async () => {
@@ -388,7 +422,7 @@ export default function App() {
     return () => { document.removeEventListener('visibilitychange', on); window.removeEventListener('pagehide', on); };
   }, []);
 
-  const upd = (o) => setP((x) => ({ ...x, ...o }));
+  const upd = (o) => setP((x) => ({ ...x, ...o, ...(o.bpm && o.bpm !== x.bpm ? { tracks: x.tracks.map((t) => stretch(t, x.bpm / o.bpm)) } : {}) }));
   const lastW = useRef({});
   const setTrack = (id, o) => {
     // mode « Écrire » : pendant la lecture, les mouvements de volume ou de panoramique sont enregistrés
@@ -433,8 +467,14 @@ export default function App() {
   const playP = () => E.play(forEngine(pRef.current));
   function restartIfPlaying() { if (E.isPlaying() && !E.isRecording()) { E.locate(E.position()); playP(); } }
   // prises ou tempo modifiés pendant la lecture : on l'entend tout de suite
-  const heard = p ? p.bpm + '/' + p.beats + '/' + unitOf(p) + '|' + p.tracks.map((t) => t.clips.map((c) => [c.id, c.start, c.offset, c.len, c.gain, c.fin, c.fout].join()).join(';')).join('|') : '';
+  const heard = p ? p.bpm + '/' + p.beats + '/' + unitOf(p) : '';
   useEffect(() => { const id = setTimeout(restartIfPlaying, 150); return () => clearTimeout(id); }, [heard]);
+  // prise déplacée, coupée, ajoutée… : elle change sans arrêter la lecture
+  const laid = p ? p.tracks.map((t) => t.clips.map((c) => [c.id, c.start, c.offset, c.len, c.gain, c.fin, c.fout].join()).join(';')).join('|') : '';
+  useEffect(() => { const id = setTimeout(() => { if (pRef.current) E.resync(pRef.current); }, 150); return () => clearTimeout(id); }, [laid]);
+  // réglage ou frappe de pads : pareil, et tout de suite
+  const padRevs = p ? p.tracks.map((t) => t.clips.map((c) => (c.hits ? c.id + c.rev : '')).join()).join('|') : '';
+  useEffect(() => { if (pRef.current) E.resync(pRef.current); }, [padRevs]);
   function toggleLoop() { const l = pRef.current.loop ?? { on: false, a: 0, b: 16 }; setP((x) => ({ ...x, loop: { ...l, on: !l.on } })); setTimeout(restartIfPlaying, 0); }
   async function togglePlay() {
     await boot();
@@ -442,20 +482,32 @@ export default function App() {
   }
   async function toggleRec() {
     await boot();
-    if (E.isRecording()) { E.stop(); return; }
-    const q = pRef.current;
-    if (!E.inputOn()) { setSetup(true); setMsg('Branche d’abord ta guitare dans les réglages audio.'); return; }
+    // encore Rec : l'enregistrement finit, la musique continue (Stop arrête tout)
+    if (E.isRecording()) { E.punchOut(); return; }
+    let q = pRef.current; const fly = E.isPlaying();
+    const onPads = q.tracks.find((t) => t.arm)?.kind === 'pads';
+    if (onPads && !q.tracks.find((t) => t.arm).pads.some(Boolean)) { setMsg('Mets d’abord des sons sur les pads.'); return; }
+    if (!onPads && !E.inputOn()) { setSetup(true); setMsg('Branche d’abord ta guitare dans les réglages audio.'); return; }
     if (!q.tracks.some((t) => t.arm)) { setMsg('Arme une piste (bouton ●) pour enregistrer dessus.'); return; }
     setMsg('');
-    const ok = E.record(q, (r) => {
-      if (!r) { setMsg('Prise trop courte : rien n’a été gardé.'); return; }
+    const ok = E.record(onPads ? forEngine(q) : q, (r) => {
+      if (!r) { setMsg(onPads ? 'Aucune frappe : rien n’a été gardé.' : 'Prise trop courte : rien n’a été gardé.'); return; }
       const id = 'c' + Date.now().toString(36);
-      saveAudio(id, r.buffer).then((done) => { if (!done) setMsg(NOSAVE); });
+      if (r.hits) {
+        // la prise est arrondie à la mesure entière (Grille allumée), pour se recopier et tourner juste
+        const bar = (60 / pRef.current.bpm) * pRef.current.beats; let len = r.len;
+        if (pRef.current.snap && !r.loop) len = Math.max(1, Math.ceil(len / bar - 0.2), Math.floor(r.last / bar + 1e-6) + 1) * bar;
+        const take = { id, start: r.start, len, hits: r.hits };
+        setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === r.track ? freshen({ ...t, clips: mergeTake(t.clips, take) }) : t)) }));
+        setClipSel(id);
+        return;
+      }
+      takeSaved.current = saveAudio(id, r.buffer).then((done) => { if (!done) setMsg(NOSAVE); });
       const clip = { id, aid: id, start: r.start, buffer: r.buffer, offset: 0, len: r.buffer.duration, gain: 1, fin: 0, fout: 0 };
       setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === r.track ? { ...t, clips: [...t.clips, clip] } : t)) }));
       setClipSel(id);
-    });
-    if (!ok) setMsg('Enregistrement impossible : ferme puis rouvre le Multipiste.');
+    }, { step: stepOf(q, quant), swing: quant === '24' ? 0 : q.tracks.find((t) => t.arm)?.swing ?? 0, bar: (60 / q.bpm) * q.beats, fly });
+    if (!ok) setMsg('Enregistrement impossible : ferme puis rouvre SiK.os.');
   }
   function toStart() {
     if (E.isRecording()) E.stop();
@@ -519,8 +571,13 @@ export default function App() {
       if (!again.has(c.aid)) { const aid = newId(); again.set(c.aid, aid); saveAudio(aid, c.buffer).then((done) => { if (!done) setMsg(NOSAVE); }); }
       return again.get(c.aid);
     };
-    const made = blk.items.map((it) => ({ track: (q.tracks.find((t) => t.id === it.track) ?? q.tracks[it.row]).id, clip: { ...it.clip, id: newId(), aid: aidFor(it.clip), start: Math.max(0, at + it.rel) } }));
-    setP((x) => ({ ...x, tracks: x.tracks.map((t) => ({ ...t, clips: [...t.clips, ...made.filter((m) => m.track === t.id).map((m) => m.clip)] })) }));
+    const made = blk.items.map((it) => {
+      const t = q.tracks.find((x) => x.id === it.track) ?? q.tracks[it.row]; const id = newId(); let clip = it.clip;
+      // frappes collées sur une piste sans pads (autre morceau) : elles deviennent une prise de son ordinaire
+      if (clip.hits && !t.pads?.some(Boolean)) { const { hits, dur, rev, ...rest } = clip; clip = { ...rest, aid: 'son-' + clip.id }; }
+      return { track: t.id, clip: { ...clip, id, aid: clip.hits ? id : aidFor(clip), start: Math.max(0, at + it.rel) } };
+    });
+    setP((x) => ({ ...x, tracks: x.tracks.map((t) => freshen({ ...t, clips: [...t.clips, ...made.filter((m) => m.track === t.id).map((m) => m.clip)] })) }));
     setSelClips(made.map((m) => m.clip.id));
     return made.length;
   }
@@ -574,6 +631,138 @@ export default function App() {
     setP((x) => ({ ...x, tracks: x.tracks.map((tt) => (tt.id !== t.id ? tt : { ...tt, clips: [...tt.clips, d] })) }));
     setClipSel(d.id);
   }
+  // ---------- Pads : samples, frappes, MPC ----------
+  const [padSel, setPadSel] = useState(0);
+  const [browsing, setBrowsing] = useState(false);
+  const [padTab, setPadTab] = useState('pads'); // boîte à rythmes : pads, ou intérieur de la prise
+  const [gridOn, setGridOn] = useState(false); // grille des frappes, à la place de la console du bas
+  const [quant, setQuant] = useState(localStorage.getItem('mp-quant') ?? '16'); // recalage pendant l'enregistrement
+  const [fullHit, setFullHit] = useState(localStorage.getItem('mp-full') === '1');
+  const [midi, setMidi] = useState([]);
+  const [learn, setLearn] = useState(null);
+  const [kits, setKits] = useState([]);
+  const padApi = useRef({}); const brHook = useRef(null);
+  useEffect(() => { listKits().then(setKits); }, []);
+  useEffect(() => { localStorage.setItem('mp-quant', quant); localStorage.setItem('mp-full', fullHit ? '1' : '0'); }, [quant, fullHit]);
+  const [, setPadTick] = useState(0); // redessine l'écran du pad quand son nouveau son est prêt
+  // un sample, un volume ou une frappe a changé : le son des prises de pads est refait
+  useEffect(() => {
+    if (!p) return undefined;
+    refresh(p.tracks, (fresh) => { setPadTick((n) => n + 1); setP((x) => { const tracks = x.tracks.map(fresh); return tracks.some((t, i) => t !== x.tracks[i]) ? { ...x, tracks } : x; }); });
+    return undefined;
+  }, [p]);
+  // un fichier lâché à côté d'un pad ne doit pas remplacer la page
+  useEffect(() => { const no = (e) => e.preventDefault(); window.addEventListener('dragover', no); window.addEventListener('drop', no); return () => { window.removeEventListener('dragover', no); window.removeEventListener('drop', no); }; }, []);
+  // les pads jouent la piste Pads choisie, sinon celle qui est armée, sinon la première
+  const padTrack = () => { const l = pRef.current.tracks.filter((t) => t.kind === 'pads'); return l.find((t) => t.id === sel) ?? l.find((t) => t.arm) ?? l[0]; };
+  const decoded = useRef(new Map());
+  async function decode(f) {
+    await boot();
+    const file = await f.file(); const key = [file.name, file.size, file.lastModified].join('|'); const m = decoded.current;
+    if (!m.has(key)) { m.set(key, await E.ctx().decodeAudioData(await file.arrayBuffer())); if (m.size > 24) m.delete(m.keys().next().value); }
+    return m.get(key);
+  }
+  const setPads = (id, fn) => setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === id ? { ...t, pads: fn(t.pads) } : t)) }));
+  // le son d'un pad remplacé n'est effacé que si plus rien ne s'en sert
+  const dropSounds = (id, aids) => { const q = pRef.current; for (const aid of new Set(aids)) if (!q.tracks.some((t) => t.id !== id && t.pads?.some((x) => x?.aid === aid))) { forget(aid); deleteAudio(aid); } };
+  async function assign(i, list, next = false) {
+    const t = padTrack(); if (!t || !list.length) return;
+    const bad = []; let n = 0;
+    for (const f of list.slice(0, 16 - i)) {
+      let b; try { b = await decode(f); } catch { bad.push(f.name); continue; }
+      const aid = newId(); samples.set(aid, b);
+      if (!(await saveAudio(aid, b))) setMsg(NOSAVE);
+      const at = i + n++; const old = pRef.current.tracks.find((x) => x.id === t.id)?.pads[at];
+      setPads(t.id, (pads) => pads.map((q, j) => (j === at ? { ...PAD0, aid, name: cleanName(f.name), gain: old?.gain ?? PAD0.gain, choke: isHat(f.name) } : q)));
+      if (old) dropSounds(t.id, [old.aid]);
+      if (list.length === 1) setTimeout(() => hitPad(at, 0.8), 60);
+    }
+    if (bad.length) setMsg('Ce fichier ne se lit pas : ' + bad.join(', '));
+    // depuis l'explorateur : le pad vide suivant est prêt pour le prochain son
+    if (next && n) setPadSel((s) => { const pads = pRef.current.tracks.find((x) => x.id === t.id)?.pads ?? []; for (let k = 1; k < 16; k++) if (!pads[(s + k) % 16] && (s + k) % 16 !== i) return (s + k) % 16; return s; });
+  }
+  function hitPad(i, v, late = 0) {
+    const t = padTrack(); if (!t) return;
+    M.flash(i);
+    if (!started.current) boot(); // premier son : le moteur démarre
+    E.strike(t, i, fullHit ? 1 : v, late);
+  }
+  const setHits = (id, hits) => { const s = { hits }; setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.clips.some((c) => c.id === id) ? freshen({ ...t, clips: t.clips.map((c) => (c.id === id ? { ...c, ...s } : c)) }) : t)) })); };
+  function setKind(kind) {
+    const id = sel;
+    setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.id === id ? { ...trackKind(t, kind), arm: kind === 'pads' ? true : t.arm } : kind === 'pads' ? { ...t, arm: false } : t)) }));
+    if (kind === 'pads') { setPadSel(0); setBrowsing(true); setTuner(false); setView('fx'); } else setBrowsing(false);
+  }
+  // la grille ne sert qu'aux prochaines frappes : celles déjà là gardent leur place
+  const barNow = () => (60 / pRef.current.bpm) * pRef.current.beats;
+  const swingOn = (q, swing) => (q === '0' || q === '24' ? 0 : swing);
+  function pickQuant(q) { setQuant(q); E.recGrid(stepOf(pRef.current, q), swingOn(q, padTrack()?.swing ?? 0)); }
+  function pickSwing(swing, c) {
+    const t = padTrack(); const step = stepOf(pRef.current, quant);
+    setP((x) => ({ ...x, tracks: x.tracks.map((y) => (y.id === t.id ? { ...y, swing } : y)) })); E.recGrid(step, swingOn(quant, swing));
+    if (c && step && quant !== '24') setHits(c.id, reswing(c, step, t.swing ?? 0, swing, barNow()));
+  }
+  // recaler une prise : seulement quand on le demande
+  function tidyClip(c, t) { setHits(c.id, tidyHits(c, stepOf(pRef.current, quant), swingOn(quant, t.swing ?? 0), barNow())); }
+  function setBars(id, n) {
+    const len = n * (60 / pRef.current.bpm) * pRef.current.beats;
+    setP((x) => ({ ...x, tracks: x.tracks.map((t) => (t.clips.some((c) => c.id === id) ? freshen({ ...t, clips: t.clips.map((c) => (c.id === id ? { ...c, len, dur: Math.max(c.dur, (c.offset || 0) + len) } : c)) }) : t)) }));
+  }
+  // prise de pads montrée dans la boîte à rythmes : la choisie, sinon celle sous le curseur, sinon la première
+  const padClip = (t) => { const l = t.clips.filter((c) => c.hits); return l.find((c) => c.id === clipSel) ?? l.find((c) => pos >= c.start && pos < c.start + c.len) ?? [...l].sort((a, b) => a.start - b.start)[0] ?? null; };
+  function blankRhythm(hits = []) {
+    const t = padTrack(); const q = pRef.current; if (!t || E.isRecording()) return;
+    const bar = (60 / q.bpm) * q.beats; const start = Math.round(E.position() / bar) * bar; const id = newId();
+    if (t.clips.some((c) => c.start < start + bar * 2 - 0.01 && c.start + c.len > start + 0.01)) { setMsg('Il y a déjà une prise ici : place le curseur à un endroit libre de la piste.'); return; }
+    setP((x) => ({ ...x, tracks: x.tracks.map((y) => (y.id === t.id ? freshen({ ...y, clips: [...y.clips, hitClip(id, start, bar * 2, hits)] }) : y)) }));
+    setClipSel(id);
+  }
+  async function keepKit(name) {
+    const t = padTrack();
+    if (kits.some((k) => k.name === name) && !confirm(`Remplacer le kit « ${name} » ?`)) return;
+    try { await saveKit(name, t.pads); setKits(await listKits()); setMsg(`✓ Kit « ${name} » gardé pour tous tes morceaux.`); } catch { setMsg('Ce kit n’a pas pu être gardé (disque plein ?).'); }
+  }
+  async function openKit(id) {
+    const t = padTrack(); if (t.pads.some(Boolean) && !confirm('Remplacer les sons des 16 pads par ce kit ?')) return;
+    await boot(); const pads = await loadKit(id).catch(() => null); if (!pads) { setMsg('Ce kit ne s’ouvre pas.'); return; }
+    const old = t.pads.filter(Boolean).map((q) => q.aid); setPads(t.id, () => pads); dropSounds(t.id, old);
+  }
+  async function dropKit(id) { if (!confirm(`Supprimer le kit « ${kits.find((k) => k.id === id)?.name} » ?`)) return; await deleteKit(id); setKits(await listKits()); }
+  async function plugMidi(on) {
+    if (!on) { M.disconnectMidi(); setMidi([]); return; }
+    try { const l = await M.connectMidi(); setMidi([...l]); setMsg(l.length ? '✓ Branché : ' + l.join(', ') + '.' : 'Aucun contrôleur trouvé : branche le MPC en USB et ferme le logiciel MPC, puis recommence.'); } catch (e) { setMsg(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'Accès au MPC refusé : clique sur le cadenas à gauche de l’adresse et autorise les appareils MIDI.' : e.message || 'Le MIDI ne démarre pas.'); }
+  }
+  // déjà branché la dernière fois : on le reprend au premier clic
+  const midiBack = useRef(false);
+  const backMidi = () => { if (midiBack.current) return; midiBack.current = true; if (localStorage.getItem('mp-midi') === '1') M.connectMidi().then((l) => setMidi([...l])).catch(() => {}); };
+  function moveBy(sec) {
+    if (E.isRecording()) return;
+    const at = Math.max(0, Math.round((E.position() + sec) / Math.abs(sec)) * Math.abs(sec)); const was = E.locate(at); setPos(at); if (was) playP();
+  }
+  padApi.current = {
+    hit: (i, v) => { setPadSel(i); hitPad(i, v); }, assign, decode, setHits, blank: blankRhythm, saveKit: keepKit, openKit, dropKit, midi: plugMidi, setFull: setFullHit, browse: setBrowsing, setQuant: pickQuant, setSwing: pickSwing, tidy: tidyClip, setBars, pick: setPadSel,
+    setPad: (i, o) => { const t = padTrack(); if (t) setPads(t.id, (pads) => pads.map((q, j) => (j === i && q ? { ...q, ...o } : q))); },
+    clear: (i) => { const t = padTrack(); const q = t?.pads[i]; if (!q) return; setPads(t.id, (pads) => pads.map((x, j) => (j === i ? null : x))); dropSounds(t.id, [q.aid]); },
+    learn: (i) => { setLearn(i); M.learnPad(i); },
+  };
+  // branché une fois ; passe toujours par les fonctions du moment
+  const midiNow = useRef({});
+  midiNow.current = {
+    pad: (i, v, late) => { hitPad(i, v, late); setPadSel(i); },
+    learned: () => { setLearn(null); setMsg('✓ Pad relié.'); },
+    change: (l, busy) => { setMidi([...l]); if (busy) setMsg('Un appareil MIDI est déjà pris par un autre logiciel : ferme le logiciel MPC, puis rebranche.'); },
+    jog: (d) => { if (browsing && brHook.current) brHook.current.move(d); else moveBy(Math.sign(d) * (60 / pRef.current.bpm)); },
+    button: (b) => {
+      if (setup || songs || exp || stems) return;
+      const bt = 60 / pRef.current.bpm; const bar = bt * pRef.current.beats;
+      if (b === 'play') { if (!E.isPlaying()) togglePlay(); } else if (b === 'playstart') { if (!E.isRecording()) { E.stop(); E.locate(0); togglePlay(); } } else if (b === 'stop') E.stop();
+      else if (b === 'rec') toggleRec(); else if (b === 'home') toStart(); else if (b === 'ok') { if (browsing) brHook.current?.ok(); }
+      else if (b === 'browse') { if (padTrack()?.id === sel) setBrowsing(!browsing); } else moveBy((b.startsWith('bar') ? bar : bt) * (b.endsWith('+') ? 1 : -1));
+    },
+  };
+  useEffect(() => { M.setMidiHandlers(Object.fromEntries(['pad', 'learned', 'change', 'jog', 'button'].map((k) => [k, (...a) => midiNow.current[k](...a)]))); }, []);
+  const padColors = p ? (padTrack()?.pads ?? emptyPads()).map((q, i) => (q ? PAD_COLORS[i] : null)) : null;
+  useEffect(() => { if (padColors) M.lights(padColors); }, [padColors?.join()]);
   // ---------- Morceaux ----------
   const [songs, setSongs] = useState(null); // liste affichée dans la fenêtre « Mes morceaux »
   const fileIn = useRef(null);
@@ -609,10 +798,10 @@ export default function App() {
   const fileName = () => ((pRef.current.name || 'morceau').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\- ]+/g, '').trim() || 'morceau');
   async function saveFile() {
     const blob = projectToFile(pRef.current);
-    const name = fileName() + '.multipiste';
+    const name = fileName() + '.sikos';
     try {
       if (window.showSaveFilePicker) {
-        const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Projet Multipiste', accept: { 'application/octet-stream': ['.multipiste'] } }] });
+        const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Projet SiK.os', accept: { 'application/octet-stream': ['.sikos'] } }] });
         const w = await h.createWritable(); await w.write(blob); await w.close();
       } else {
         const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
@@ -646,7 +835,7 @@ export default function App() {
         await write(`${song} - ${String(i + 1).padStart(2, '0')} ${safe(t.name) || 'Piste'}${opt.raw ? ' (brut)' : ''}.wav`, blob); n++;
       }
       if (opt.mix) { setStems({ ...opt, busy: 'Mixage complet…' }); await write(`${song} - Mixage.wav`, await E.exportMix(q)); n++; }
-      if (opt.project) { await write(`${song}.multipiste`, projectToFile(q)); n++; }
+      if (opt.project) { await write(`${song}.sikos`, projectToFile(q)); n++; }
       setStems({ ...opt, busy: null, done: `✓ ${n} fichier${n > 1 ? 's' : ''} ${dir ? 'rangé' + (n > 1 ? 's' : '') + ' dans le dossier « ' + dir.name + ' »' : 'dans tes Téléchargements'}.` });
     } catch (e) { setStems({ ...opt, busy: null, done: 'Export interrompu (' + (e.message || e.name) + ').' }); }
   }
@@ -658,7 +847,7 @@ export default function App() {
       const q = await projectFromFile(await f.arrayBuffer());
       switchTo(q); setSongs(null);
       setMsg('✓ « ' + q.name + ' » ouvert et ajouté à tes morceaux.');
-    } catch { setMsg('Ce fichier n’est pas un projet Multipiste.'); }
+    } catch { setMsg('Ce fichier n’est pas un projet SiK.os.'); }
   }
 
   // raccourcis clavier
@@ -881,13 +1070,15 @@ export default function App() {
     if (was) playP();
   }
 
+  const browserOn = browsing && selT?.kind === 'pads' && view !== 'help';
+  const hitSel = selClips.length === 1 ? allClips(p).find(({ c }) => c.id === clipSel && c.hits) : null; // prise de pads choisie
   const recNow = rec ? E.recording() : null;
   return (
-    <div className="daw" onPointerDown={boot}>
+    <div className="daw" onPointerDown={() => { boot(); backMidi(); }}>
       {/* barre de transport */}
       <header className="tbar">
         <div className="brand-col">
-          <div className="brand"><img className="logo-img" src="logo.png" alt="" aria-hidden="true" />Multipiste</div>
+          <div className="brand"><img className="logo-img" src="logo-petit.png" alt="" aria-hidden="true" /><span>SiK<i className="rec-dot">.</i>os</span></div>
           <button type="button" id="v-help" aria-pressed={view === 'help'} onClick={() => setView(view === 'help' ? 'arrange' : 'help')} title="Mode d’emploi (F1)">📖 Mode d’emploi</button>
         </div>
         <input className="song-name" type="text" value={p.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Nom du morceau" />
@@ -895,7 +1086,7 @@ export default function App() {
           <button type="button" id="t-start" title="Retour au début (Début)" onClick={toStart}>⏮</button>
           <button type="button" id="t-stop" title="Stop" onClick={() => E.stop()}>■</button>
           <button type="button" id="t-play" className={playing && !rec ? 'on' : ''} title="Lecture / Stop (Espace)" onClick={togglePlay}>▶</button>
-          <button type="button" id="t-rec" className={'rec' + (rec ? ' on' : '')} title="Enregistrer (R)" onClick={toggleRec}>●</button>
+          <button type="button" id="t-rec" className={'rec' + (rec ? ' on' : '')} title="Enregistrer (R), même en pleine lecture. Encore une fois : fin de la prise, la musique continue" onClick={toggleRec}>●</button>
         </div>
         <div className="lcd" aria-live="off">
           <div><small>MESURE</small><b id="lcd-bar">{barAt(pos)}</b></div>
@@ -921,7 +1112,7 @@ export default function App() {
           <div className="seg" role="group" aria-label="Vue">
             <button type="button" id="v-arrange" aria-pressed={view === 'arrange'} onClick={() => setView('arrange')}>Arrangement</button>
             <button type="button" id="v-mixer" aria-pressed={view === 'mixer'} onClick={() => setView('mixer')}>Console</button>
-            <button type="button" id="v-fx" aria-pressed={view === 'fx'} onClick={() => setView('fx')} title="Ampli et pédalier de la piste choisie (double-clic sur une piste)">Effets</button>
+            <button type="button" id="v-fx" aria-pressed={view === 'fx'} onClick={() => setView('fx')} title={selT?.kind === 'pads' ? 'Boîte à rythmes de la piste choisie' : 'Ampli et pédalier de la piste choisie (double-clic sur une piste)'}>{selT?.kind === 'pads' ? 'Pads' : 'Effets'}</button>
             {view === 'arrange' && <button type="button" id="b-dock" aria-pressed={dock} onClick={() => setDock(!dock)} title="Afficher la console sous les pistes">▤ Console en bas</button>}
           </div>
           <button type="button" id="audio-setup" className={E.inputOn() ? 'in-ok' : 'in-off'} onClick={async () => { await boot(); setSetup(true); }}>
@@ -933,13 +1124,15 @@ export default function App() {
           <button type="button" id="b-songs" onClick={showSongs} title="Mes morceaux : ouvrir, créer, enregistrer">📁 Morceaux</button>
           <button type="button" id="b-open" onClick={pickFile} title="Ouvrir un morceau enregistré sur le PC (Ctrl+O)">📂 Ouvrir</button>
           <button type="button" id="b-save" onClick={saveFile} title="Enregistrer le projet dans un fichier (Ctrl+S)">💾 Enregistrer</button>
-          <input ref={fileIn} type="file" accept=".multipiste" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
+          <input ref={fileIn} type="file" accept=".sikos,.multipiste" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ''; }} />
         </div>
       </header>
       {msg && <div className="msg" role="status">{msg} <button type="button" onClick={() => setMsg('')} aria-label="Fermer">✕</button></div>}
 
-      <div className={'body' + (view === 'help' ? ' full' : '')}>
-        {view === 'help' ? <Manual /> : <FxColumn t={selT} p={p} tuner={tuner} setTuner={setTuner} setT={(o) => setTrack(sel, o)} />}
+      <div className={'body' + (view === 'help' ? ' full' : browserOn ? ' with-br' : '')}>
+        {view === 'help' ? <Manual /> : <FxColumn t={selT} p={p} tuner={tuner} setTuner={setTuner} setKind={setKind} setT={(o) => setTrack(sel, o)}>
+          {selT?.kind === 'pads' && view !== 'fx' && <PadPanel t={selT} sel={padSel} api={padApi} midi={midi} learn={learn} browsing={browsing} open={() => setView('fx')} />}
+        </FxColumn>}
         {view === 'help' ? null : view === 'arrange' ? (
           <section className={'arrange' + (dock ? ' with-dock' : '')}>
             <div className="arr-scroll" ref={scroller}>
@@ -988,9 +1181,9 @@ export default function App() {
                         const fi = (c.fin || 0) * pxs; const fo = (c.fout || 0) * pxs;
                         return (
                           <div key={c.id} data-id={c.id} className={'clip' + (selClips.includes(c.id) ? ' sel' : '')} style={{ left: c.start * pxs, width: c.len * pxs }}
-                            onPointerDown={(e) => dragClip(e, t, c)} title="Glisser pour déplacer · bords : raccourcir · coins du haut : fondus · deux prises qui se chevauchent se fondent l’une dans l’autre">
+                            onPointerDown={(e) => dragClip(e, t, c)} onDoubleClick={c.hits ? () => { setSel(t.id); setClipSel(c.id); setPadTab('grid'); setView('fx'); } : undefined} title={(c.hits ? 'Double-clic : entrer dedans et décaler les frappes · ' : '') + "Glisser pour déplacer · bords : raccourcir · coins du haut : fondus · deux prises qui se chevauchent se fondent l’une dans l’autre"}>
                             <span className="clip-name">{t.name}{c.gain && Math.abs(c.gain - 1) > 0.01 ? ` (${db(c.gain)} dB)` : ''}</span>
-                            <Wave buf={c.buffer} offset={c.offset || 0} len={c.len} w={w} h={rowH - 22} color="rgba(0,0,0,.55)" />
+                            {c.hits ? <Hits c={c} pads={t.pads} pxs={pxs} w={w} h={rowH - 24} /> : <Wave buf={c.buffer} offset={c.offset || 0} len={c.len} w={w} h={rowH - 22} color="rgba(0,0,0,.55)" />}
                             <svg className="fades" width={w} height={rowH - 8} aria-hidden="true">
                               {fi > 1 && <path d={`M0 ${rowH - 8} L${fi} 0 L0 0 Z`} />}
                               {fo > 1 && <path d={`M${w} ${rowH - 8} L${w - fo} 0 L${w} 0 Z`} />}
@@ -1045,6 +1238,14 @@ export default function App() {
               return (
                 <footer className="hint clipbar">
                   <b style={{ color: hit.t.color }}>Prise : {hit.t.name}</b>
+                  {c.hits && (
+                    <>
+                      <button type="button" id="clip-grid" className={gridOn ? 'on' : ''} aria-pressed={gridOn} onClick={() => { setGridOn(!gridOn); setDock(true); }}>▦ Grille des frappes</button>
+                      <label title="Pour tes prochaines frappes. Celles déjà enregistrées ne bougent pas">Grille <select id="clip-quant" value={quant} onChange={(e) => pickQuant(e.target.value)}>{QUANT.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
+                      <button type="button" id="clip-tidy" title={quant === '0' ? 'Remet les frappes de cette prise comme tu les as jouées' : 'Met toutes les frappes de cette prise sur la grille choisie'} onClick={() => tidyClip(c, hit.t)}>{quant === '0' ? 'Comme joué' : 'Caler tout'}</button>
+                      {c.hits.some((x) => x[1] === padSel) && <button type="button" id="clip-padoff" onClick={() => setHits(c.id, c.hits.filter((x) => x[1] !== padSel))}>Enlever le pad {padSel + 1}</button>}
+                    </>
+                  )}
                   <button type="button" id="clip-split" onClick={() => splitClip()}>✂ Couper en deux (X)</button>
                   <button type="button" id="clip-dup" onClick={() => duplicateClip()}>⧉ Dupliquer (Ctrl+D)</button>
                   <button type="button" onClick={copySel}>Copier (Ctrl+C)</button>
@@ -1057,12 +1258,14 @@ export default function App() {
                 </footer>
               );
             })()}
-            {dock && (
+            {dock && gridOn && hitSel ? <div className="dock"><HitEditor key={hitSel.c.id} c={hitSel.c} t={hitSel.t} p={p} api={padApi} quant={quant} pos={pos} /></div> : dock && (
               <div className="dock" aria-label="Console">
                 <Mixer p={p} setTrack={setTrack} upd={upd} sel={sel} setSel={setSel} lv={lv} docked />
               </div>
             )}
           </section>
+        ) : view === 'fx' && selT?.kind === 'pads' ? (
+          <PadStudio key={selT.id} tab={padTab} setTab={setPadTab} t={selT} p={p} sel={padSel} api={padApi} midi={midi} learn={learn} full={fullHit} browsing={browsing} kits={kits} quant={quant} clip={padClip(selT)} pos={pos} playing={playing} lv={lv} setT={(o) => setTrack(sel, o)} />
         ) : view === 'fx' ? (
           <FxBoard t={selT} tuner={tuner} setTuner={setTuner} setT={(o) => setTrack(sel, o)} p={p} lv={lv} snaps={p.snaps ?? Array(8).fill(null)} setSnaps={(x) => upd({ snaps: x })} />
         ) : (
@@ -1070,6 +1273,7 @@ export default function App() {
             <Mixer p={p} setTrack={setTrack} upd={upd} sel={sel} setSel={setSel} lv={lv} />
           </section>
         )}
+        {browserOn && <Browser api={padApi} hook={brHook} sel={padSel} />}
       </div>
       <footer className="credits">{IR_CREDIT} · {REV_CREDIT}</footer>
       {band && <div className="selband" style={{ left: band.l, top: band.t, width: band.r - band.l, height: band.b - band.t }} />}
@@ -1107,7 +1311,7 @@ export default function App() {
             </div>
             <p className="muted small">{stems.raw ? 'Le son direct de ta guitare, comme il est arrivé dans la carte son : idéal pour remixer ailleurs avec d’autres amplis.' : 'Chaque piste avec son ampli, ses effets, son volume, son panoramique, son automation et sa part de réverb et de delay (sans le mastering).'}</p>
             <label className="toggle"><input type="checkbox" checked={stems.mix} onChange={(e) => setStems({ ...stems, mix: e.target.checked })} /> Ajouter le mixage complet (avec mastering)</label>
-            <label className="toggle"><input type="checkbox" checked={stems.project} onChange={(e) => setStems({ ...stems, project: e.target.checked })} /> Ajouter le fichier du projet (.multipiste)</label>
+            <label className="toggle"><input type="checkbox" checked={stems.project} onChange={(e) => setStems({ ...stems, project: e.target.checked })} /> Ajouter le fichier du projet (.sikos)</label>
             {stems.busy ? <p className="good">⏳ {stems.busy}</p> : (
               <button type="button" id="stems-go" className="primary" onClick={exportStems}>📁 Choisir le dossier et exporter</button>
             )}

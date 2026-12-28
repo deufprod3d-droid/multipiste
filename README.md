@@ -1,4 +1,6 @@
-# Multipiste
+# SiK.os
+
+Le studio des zicos (avant : Multipiste).
 
 Enregistreur 8 pistes pour guitare, dans le navigateur (Chrome ou Edge sur PC), installable comme une application.
 
@@ -6,9 +8,10 @@ Enregistreur 8 pistes pour guitare, dans le navigateur (Chrome ou Edge sur PC), 
 - 8 pistes : armement, Mute, Solo, volume, panoramique ; prises en forme d'onde, déplaçables, calées sur la grille.
 - Type de piste : guitare (mono) ou batterie électronique / clavier (stéréo : entrée 1 = gauche, entrée 2 = droite, ou les 2 canaux USB du module).
 - Effets par piste : compresseur, overdrive, 7 amplis et 69 baffles, phaser, chorus, delay (calable sur le tempo), envoi de réverb.
+- Boîte à rythmes : 16 pads avec tes propres samples, explorateur avec pré-écoute, contrôleur MIDI (Akai MPC Studio mk2), séquenceur, recalage et swing, kits.
 - Transport : lecture, enregistrement avec compensation de latence, métronome, décompte, tempo et mesure.
 - Console de mixage avec faders, vumètres et Master ; mastering (égaliseur, compresseur, gain, limiteur).
-- Export du mixage en WAV ou en MP3, pistes séparées en WAV 24 bits ; plusieurs morceaux et fichiers de projet .multipiste.
+- Export du mixage en WAV ou en MP3, pistes séparées en WAV 24 bits ; plusieurs morceaux et fichiers de projet .sikos (les anciens .multipiste s'ouvrent aussi).
 
 Raccourcis : Espace lecture/stop · R enregistrer · Début retour au début · C métronome · Suppr effacer la prise · Tab console.
 

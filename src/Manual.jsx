@@ -1,10 +1,10 @@
-// Mode d'emploi du Multipiste : captures annotées et explications, fonction par fonction
+// Mode d'emploi de SiK.os : captures annotées et explications, fonction par fonction
 import { useRef } from 'react';
 
 const img = (n) => 'manual/' + n + '.webp';
 const WHERE = location.protocol === 'app:' ? 'sur ton PC' : 'dans ton navigateur';
 // taille des captures : la place est réservée avant leur chargement (sinon le sommaire viserait à côté)
-const SIZES = { audio: [560, 769], clipbar: [1290, 74], console: [1203, 754], export: [560, 320], fxcol: [256, 760], fxview: [1516, 1184], mastering: [204, 431], overview: [1560, 900], songs: [640, 260], stems: [560, 461], tracks: [1274, 234], transport: [1560, 124] };
+const SIZES = { audio: [560, 769], clipbar: [1290, 74], console: [1203, 754], export: [560, 320], fxcol: [256, 760], fxview: [1516, 1184], mastering: [204, 431], overview: [1560, 900], pads: [1240, 743], songs: [640, 260], sons: [280, 754], stems: [560, 461], tracks: [1274, 234], transport: [1560, 124] };
 
 function Fig({ name, alt, legend, wide = true }) {
   return (
@@ -29,8 +29,8 @@ const SECTIONS = [
     id: 'vue', title: 'Vue d’ensemble',
     body: () => (
       <>
-        <p className="man-lead">Le Multipiste est un studio d’enregistrement 8 pistes pour ta guitare, {WHERE}. Il enregistre le son direct de ta guitare et applique les amplis et les effets à l’écoute : tu peux donc tout changer après coup, sans rejouer.</p>
-        <Fig name="overview" alt="Vue d’ensemble du Multipiste" />
+        <p className="man-lead">SiK.os, le studio des zicos, est un studio d’enregistrement 8 pistes pour ta guitare, {WHERE}. Il enregistre le son direct de ta guitare et applique les amplis et les effets à l’écoute : tu peux donc tout changer après coup, sans rejouer.</p>
+        <Fig name="overview" alt="Vue d’ensemble de SiK.os" />
         <ul className="man-list">
           <li><b>En haut</b> : la barre de transport (lecture, enregistrement, tempo, métronome) et les menus.</li>
           <li><b>À gauche</b> : le pédalier de la piste choisie, de haut en bas dans l’ordre du signal, avec la tête d’ampli au milieu.</li>
@@ -56,7 +56,7 @@ const SECTIONS = [
     id: 'audio', title: 'Réglages audio',
     body: () => (
       <>
-        <p>La fenêtre où tu relies le Multipiste à ta carte son. L’app se souvient de tes choix : à chaque ouverture, il suffit de cliquer sur <b>Brancher ma guitare</b>.</p>
+        <p>La fenêtre où tu relies SiK.os à ta carte son. L’app se souvient de tes choix : à chaque ouverture, il suffit de cliquer sur <b>Brancher ma guitare</b>.</p>
         <Fig name="audio" alt="Réglages audio" wide={false} legend={[
           ['Entrée', 'ta carte son, ou le module de ta batterie électronique branché en USB'],
           ['Brancher ma guitare', 'ouvre l’entrée (le navigateur demande l’autorisation du « micro » : accepte)'],
@@ -97,7 +97,7 @@ const SECTIONS = [
           ['Exporter', 'le mixage complet en WAV ou en MP3'],
           ['Pistes', 'un fichier WAV par piste, rangés dans un dossier'],
           ['Morceaux', 'la liste de tes morceaux'],
-          ['Ouvrir', <><Kbd>Ctrl</Kbd>+<Kbd>O</Kbd> — un fichier .multipiste</>],
+          ['Ouvrir', <><Kbd>Ctrl</Kbd>+<Kbd>O</Kbd> — un fichier .sikos (ou un ancien .multipiste)</>],
           ['Enregistrer', <><Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> — une copie complète du projet sur ton PC</>],
         ]} />
       </>
@@ -305,7 +305,7 @@ const SECTIONS = [
       <div className="man-cols">
         <Fig name="songs" alt="Mes morceaux" wide={false} legend={[
           ['Nouveau morceau', 'l’ancien reste dans la liste'],
-          ['Enregistrer dans un fichier', <><Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> — fichier .multipiste, prises et réglages compris</>],
+          ['Enregistrer dans un fichier', <><Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> — fichier .sikos, prises et réglages compris</>],
           ['Ouvrir un fichier', <><Kbd>Ctrl</Kbd>+<Kbd>O</Kbd> — même sur un autre ordinateur</>],
           ['Un morceau', 'clic pour l’ouvrir'],
           ['Supprimer', 'définitivement, après confirmation'],
@@ -313,7 +313,7 @@ const SECTIONS = [
         <div>
           <p><b>Sauvegarde automatique</b> : tout ce que tu fais est gardé {WHERE}, en continu.</p>
           <p><b>À l’ouverture</b> : l’app démarre toujours sur un morceau vide. Pour reprendre un morceau, clique sur <b>Morceaux</b> puis sur son nom. Tes morceaux restent sur ton PC : personne d’autre ne les voit.</p>
-          <p><b>Copie de sécurité</b> : fais <Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> sur les morceaux qui comptent. Si tu changes de PC (ou vides les données du navigateur), le fichier .multipiste te permet de tout retrouver.</p>
+          <p><b>Copie de sécurité</b> : fais <Kbd>Ctrl</Kbd>+<Kbd>S</Kbd> sur les morceaux qui comptent. Si tu changes de PC (ou vides les données du navigateur), le fichier .sikos te permet de tout retrouver.</p>
         </div>
       </div>
     ),
@@ -330,12 +330,47 @@ const SECTIONS = [
     ),
   },
   {
+    id: 'pads', title: 'La boîte à rythmes et les pads (MPC)',
+    body: () => (
+      <>
+        <p>Joue tes propres sons de batterie sur 16 pads : à la souris, avec un contrôleur USB comme l’Akai MPC Studio, ou en allumant des cases. Dans la colonne de gauche, choisis <b>Type de piste : Pads (boîte à rythmes, MPC)</b>.</p>
+        <Fig name="pads" alt="La boîte à rythmes" legend={[
+          ['Les 16 pads', 'clique pour jouer : plus haut sur le pad, plus fort. S = n’écouter que ce pad, M = le couper'],
+          ['Brancher mon MPC', 'relie ton contrôleur USB. Si un pad ne joue pas le bon son : Relier ce pad, puis frappe-le'],
+          ['Choisir des sons', 'ouvre l’explorateur avec la pré-écoute'],
+          ['Mes kits', 'garde tes 16 sons sous un nom, pour les reprendre dans un autre morceau'],
+          ['Chaleur', 'épaissit et salit tous les pads'],
+          ['Réglages du pad choisi', 'début, attaque, tenue et chute du son ; volume, pan, accord, hauteur ; filtres'],
+          ['Charley', 'les pads marqués se coupent entre eux : la charley fermée arrête l’ouverte'],
+          ['Séquenceur', 'une case allumée = une frappe du pad choisi. Au-dessus, l’accent (frappe plus forte)'],
+          ['Mesures, Grille, Caler tout, Swing', 'longueur du rythme ; grille de tes prochaines frappes ; remettre toute la prise sur la grille ; balancement'],
+        ]} />
+        <Fig name="sons" alt="L’explorateur de sons" wide={false} legend={[
+          ['Autre dossier', 'choisis le dossier où sont tes samples ; il reste proposé la fois suivante'],
+          ['Familles', 'n’affiche que les kicks, les caisses claires, les charleys…'],
+          ['La liste', 'un clic ou les flèches ↑ ↓ font entendre le son'],
+          ['Volume', 'le volume de la pré-écoute seulement'],
+          ['Mettre sur le pad', 'pose le son sur le pad choisi, puis passe au suivant. Tu peux aussi le glisser sur un pad'],
+        ]} />
+        <ol className="man-steps">
+          <li><span>Remplis quelques pads, puis allume la <b>Boucle</b> sur 2 mesures.</span></li>
+          <li><span>Appuie sur <Kbd>R</Kbd> et joue. À chaque tour, tes nouvelles frappes s’ajoutent aux précédentes.</span></li>
+          <li><span>Appuie sur <Kbd>Espace</Kbd> pour arrêter. Pour corriger, <b>double-clique sur la prise</b> : tu entres dedans.</span></li>
+        </ol>
+        <p><b>À l’intérieur d’une prise</b> (onglet <b>Frappes</b>) : glisse une frappe pour la décaler. Elle s’aimante à la <b>Grille</b> choisie ; garde <Kbd>Alt</Kbd> enfoncé pour la placer librement. Un clic dans le vide ajoute une frappe, un clic droit l’efface, un cadre en choisit plusieurs. <b>Caler</b> remet les frappes sur la grille, <b>Force</b> règle leur puissance.</p>
+        <p><b>Mélanger les grilles</b> : changer la <b>Grille</b> (1/8, 1/16, triolet…) ne touche pas à ce qui est déjà enregistré, elle vaut pour les frappes suivantes. Joue par exemple la charley en 1/8, passe en 1/16 et ajoute des kicks décalés ; ou choisis <b>Non</b> pour jouer librement. Dans les cases du bas, un petit trait montre une frappe qui tombe entre deux cases. Pour recaler toute la prise, clique sur <b>Caler tout</b>.</p>
+        <p>La grille suit la <b>signature</b> du morceau (16 cases par mesure en 4/4, 12 en 3/4 ou en 6/8), et le rythme suit le tempo.</p>
+        <Tip>Ferme le logiciel MPC avant de brancher ton contrôleur ici : Windows peut réserver l’appareil à un seul logiciel à la fois.</Tip>
+      </>
+    ),
+  },
+  {
     id: 'raccourcis', title: 'Raccourcis clavier',
     body: () => (
       <table className="man-table keys">
         <tbody>
           {[
-            ['Espace', 'Lecture / stop'], ['R', 'Enregistrer'], ['Début', 'Retour au début'], ['L', 'Boucle'], ['C', 'Métronome'], ['Tab', 'Vue suivante'],
+            ['Espace', 'Lecture / stop'], ['R', 'Enregistrer, même en pleine lecture ; encore R : fin de la prise, la musique continue'], ['Début', 'Retour au début'], ['L', 'Boucle'], ['C', 'Métronome'], ['Tab', 'Vue suivante'],
             ['X', 'Couper la prise en deux au curseur'], ['Ctrl + D', 'Dupliquer à la suite'], ['Ctrl + C / Ctrl + V', 'Copier / coller au curseur'], ['Ctrl + X', 'Couper pour coller ailleurs'], ['Ctrl + A', 'Tout sélectionner'],
             ['Suppr', 'Effacer la sélection'], ['Échap', 'Désélectionner, ou fermer une fenêtre'], ['F1', 'Mode d’emploi'], ['Ctrl + S', 'Enregistrer dans un fichier'], ['Ctrl + O', 'Ouvrir un fichier'],
             ['Double-clic sur un potard', 'Valeur de départ'], ['Clic puis molette sur un potard', 'Régler pas à pas'],
@@ -358,6 +393,8 @@ const SECTIONS = [
         <dd>Un petit délai (20 à 40 ms) est normal ; il est compensé automatiquement dans les prises. Utilise le casque de la carte son et ferme les autres applications audio.</dd>
         <dt>Mes prises ne tombent pas en rythme.</dt>
         <dd>Enregistre avec le <b>métronome</b> et le <b>décompte</b>, garde la <b>Grille</b> allumée : prises, copies et boucle se calent alors sur les mesures.</dd>
+        <dt>Je ne veux pas de l’animation au démarrage</dt>
+        <dd>Un clic ou une touche la passe. Pour la couper, ou couper seulement son son : <b>Réglages audio</b>, tout en bas.</dd>
         <dt>Où sont mes fichiers ?</dt>
         <dd>Les exports vont dans tes <b>Téléchargements</b> ; les pistes séparées, dans le dossier que tu as choisi. Les morceaux eux-mêmes sont gardés dans l’app (bouton Morceaux).</dd>
       </dl>
