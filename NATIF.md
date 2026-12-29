@@ -49,3 +49,36 @@ Faire de SiK.os une vraie application Windows, avec :
 Commencer par l'étape 1 : vérifier les outils installés et guider l'installation de ce qui manque,
 créer le projet JUCE, puis faire sortir un premier son en ASIO sur la Behringer UM2.
 Tout le travail se fait sur la branche `claude/natif`, sans toucher au site.
+
+## Où on en est (étape 1)
+
+Le projet de l'étape 1 est prêt dans `native/` : un **banc d'essai audio** (JUCE 8.0.15, C++17).
+
+- choix du pilote (ASIO ou Windows Audio), de la carte son, de la fréquence et du tampon ;
+- vumètres d'entrée et de sortie, « M'entendre jouer » (guitare en direct), « Tester le son » (accord) ;
+- latence aller-retour affichée en millisecondes.
+
+Vérifié : le code compile sans erreur et l'application s'ouvre (test sous Linux, sans carte son).
+GitHub fabrique aussi le .exe Windows avec ASIO à chaque envoi sur `claude/natif`
+(workflow `.github/workflows/natif.yml`, téléchargement sur la page « Releases », version `natif-test`).
+
+## Compiler sur le PC (Windows)
+
+Outils : **Visual Studio 2022 Community** (case « Développement Desktop en C++ ») et **CMake**
+(installeur « Windows x64 Installer », cocher « Add CMake to the system PATH »). JUCE se télécharge tout seul.
+
+SDK ASIO : télécharger le zip sur https://www.steinberg.net/asiosdk et l'extraire, par exemple dans
+`C:\SDK\asiosdk` (le dossier doit contenir `common\iasiodrv.h`). Sans lui, l'application marche quand même,
+mais seulement en Windows Audio.
+
+Dans le dossier du projet (PowerShell) :
+
+```
+cmake -S native -B build -G "Visual Studio 17 2022" -A x64 -DSIKOS_ASIO_SDK=C:/SDK/asiosdk
+cmake --build build --config Release --parallel
+.\build\SiKosNatif_artefacts\Release\SiKos.exe
+```
+
+Le message « SiK.os : ASIO = 1 » pendant la première commande confirme que l'ASIO est bien pris en compte.
+
+Si le pilote ASIO de Behringer n'apparaît pas ou craque : installer **ASIO4ALL** (gratuit), ou utiliser Windows Audio.

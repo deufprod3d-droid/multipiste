@@ -1,0 +1,61 @@
+# Fabrique la vraie application Windows de SiK.os (dossier native/) et la met en téléchargement.
+# Ne touche pas au site : il est mis en ligne par l'autre workflow, depuis claude/multipiste.
+name: Application Windows (natif)
+
+on:
+  push:
+    branches: [claude/natif]
+    paths: ['native/**', '.github/workflows/natif.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: natif
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SDK ASIO de Steinberg
+        shell: bash
+        run: |
+          set +e
+          mkdir -p asio && cd asio
+          for url in https://www.steinberg.net/asiosdk https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip; do
+            curl -sSL -o asio.zip "$url" && unzip -q -o asio.zip && break
+          done
+          dir=$(dirname "$(dirname "$(find "$PWD" -name iasiodrv.h | head -1)")")
+          if [ -f "$dir/common/iasiodrv.h" ]; then echo "ASIO_SDK=$dir" >> "$GITHUB_ENV"; echo "SDK ASIO : $dir"; else echo "::warning::SDK ASIO introuvable : application sans ASIO (Windows Audio seulement)"; fi
+
+      - name: Configuration
+        shell: bash
+        run: cmake -S native -B build -G "Visual Studio 17 2022" -A x64 -DSIKOS_ASIO_SDK="${ASIO_SDK:-}"
+
+      - name: Compilation
+        run: cmake --build build --config Release --parallel
+
+      - name: Paquet
+        shell: bash
+        run: |
+          mkdir -p out/SiKos-natif
+          cp build/SiKosNatif_artefacts/Release/SiKos.exe out/SiKos-natif/
+          printf 'SiK.os natif - banc d essai audio (etape 1)\r\n\r\n1. Clic droit sur le zip, Extraire tout.\r\n2. Double-clic sur SiKos.exe (si Windows prévient : Informations complementaires, puis Executer quand meme).\r\n3. Suis les consignes affichees dans la fenetre.\r\n' > out/SiKos-natif/LISEZ-MOI.txt
+          cd out && 7z a -tzip ../SiKos-natif.zip SiKos-natif > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SiKos-natif
+          path: SiKos-natif.zip
+
+      - name: Page de téléchargement
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view natif-test > /dev/null 2>&1 || gh release create natif-test --prerelease --target "$GITHUB_SHA" --title "SiK.os natif - version de test" --notes "Version de test de la vraie application Windows (branche claude/natif). Telecharge SiKos-natif.zip ci-dessous."
+          gh release upload natif-test SiKos-natif.zip --clobber
