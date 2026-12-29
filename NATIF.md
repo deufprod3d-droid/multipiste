@@ -69,13 +69,13 @@ charge de travail « Développement Desktop en C++ » — et **CMake 4.2 ou plus
 sur cmake.org, cocher « Add CMake to the system PATH »), qui connaît Visual Studio 2026. JUCE se télécharge tout seul.
 
 SDK ASIO : télécharger le zip sur https://www.steinberg.net/asiosdk et l'extraire, par exemple dans
-`C:\SDK\asiosdk` (le dossier doit contenir `common\iasiodrv.h`). Sans lui, l'application marche quand même,
+`C:\SDK` : sur le PC de l'utilisateur, il est dans **`C:\SDK\ASIOSDK`** (le dossier doit contenir `common\iasiodrv.h`). Sans lui, l'application marche quand même,
 mais seulement en Windows Audio.
 
 Dans le dossier du projet (PowerShell) :
 
 ```
-cmake -S native -B build -A x64 -DSIKOS_ASIO_SDK=C:/SDK/asiosdk
+cmake -S native -B build -A x64 -DSIKOS_ASIO_SDK=C:/SDK/ASIOSDK
 cmake --build build --config Release --parallel
 .\build\SiKosNatif_artefacts\Release\SiKos.exe
 ```
@@ -85,3 +85,14 @@ Le message « SiK.os : ASIO = 1 » pendant la première commande confirme que l'
 Vérifier les versions : `cmake --version` (4.2 ou plus) dans PowerShell.
 
 Si le pilote ASIO de Behringer n'apparaît pas ou craque : installer **ASIO4ALL** (gratuit), ou utiliser Windows Audio.
+
+## Résultat de l'étape 1 (sur le PC de l'utilisateur)
+
+- Le projet est dans **`C:\SiKos-natif`** (clone de la branche `claude/natif`). Commandes à lancer dans
+  « Developer PowerShell for VS 2026 » : voir « Compiler sur le PC » ; le SDK ASIO est dans `C:/SDK/ASIOSDK`.
+- Compilation réussie avec Visual Studio 2026 (MSVC 19.52), **« SiK.os : ASIO = 1 »**.
+- SiKos.exe s'ouvre, trouve la UM2 (« USB Audio CODEC ») et **la guitare passe en direct** : ça fonctionne.
+- Windows Audio, 48 kHz, tampon 480 : latence aller-retour d'environ 30 ms. À faire : essayer ASIO
+  (pilote Behringer ou ASIO4ALL) et Windows Audio en mode exclusif ou faible latence, pour descendre vers 5 à 10 ms.
+
+Prochaine étape : **étape 2, le moteur audio** (enregistrement, lecture des pistes, métronome, compensation de latence).
