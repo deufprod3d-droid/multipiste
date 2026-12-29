@@ -32,7 +32,7 @@ jobs:
             https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip; do
             code=$(curl -sSL -A "Mozilla/5.0" -o asio.zip -w '%{http_code}' "$url")
             echo "$url -> HTTP $code, $(stat -c %s asio.zip 2>/dev/null) octets"
-            if unzip -q -o asio.zip 2>/dev/null; then echo "zip extrait"; break; fi
+            if 7z x -y -o. asio.zip > /dev/null 2>&1; then echo "zip extrait"; break; fi
           done
           h=$(find "$PWD" -name iasiodrv.h | head -1)
           if [ -n "$h" ]; then dir=$(dirname "$(dirname "$h")"); echo "ASIO_SDK=$dir" >> "$GITHUB_ENV"; echo "SDK ASIO : $dir";
