@@ -64,8 +64,9 @@ GitHub fabrique aussi le .exe Windows avec ASIO à chaque envoi sur `claude/nati
 
 ## Compiler sur le PC (Windows)
 
-Outils : **Visual Studio 2022 Community** (case « Développement Desktop en C++ ») et **CMake**
-(installeur « Windows x64 Installer », cocher « Add CMake to the system PATH »). JUCE se télécharge tout seul.
+Outils : **Visual Studio Community** — sur le PC de l'utilisateur c'est la **version 18 (Visual Studio 2026)**, avec la
+charge de travail « Développement Desktop en C++ » — et **CMake 4.2 ou plus récent** (installeur « Windows x64 Installer »
+sur cmake.org, cocher « Add CMake to the system PATH »), qui connaît Visual Studio 2026. JUCE se télécharge tout seul.
 
 SDK ASIO : télécharger le zip sur https://www.steinberg.net/asiosdk et l'extraire, par exemple dans
 `C:\SDK\asiosdk` (le dossier doit contenir `common\iasiodrv.h`). Sans lui, l'application marche quand même,
@@ -74,11 +75,13 @@ mais seulement en Windows Audio.
 Dans le dossier du projet (PowerShell) :
 
 ```
-cmake -S native -B build -G "Visual Studio 17 2022" -A x64 -DSIKOS_ASIO_SDK=C:/SDK/asiosdk
+cmake -S native -B build -A x64 -DSIKOS_ASIO_SDK=C:/SDK/asiosdk
 cmake --build build --config Release --parallel
 .\build\SiKosNatif_artefacts\Release\SiKos.exe
 ```
 
+Sans `-G`, CMake prend tout seul le Visual Studio le plus récent installé (2026 ici).
 Le message « SiK.os : ASIO = 1 » pendant la première commande confirme que l'ASIO est bien pris en compte.
+Vérifier les versions : `cmake --version` (4.2 ou plus) dans PowerShell.
 
 Si le pilote ASIO de Behringer n'apparaît pas ou craque : installer **ASIO4ALL** (gratuit), ou utiliser Windows Audio.
