@@ -19,22 +19,29 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: SDK ASIO de Steinberg
         shell: bash
         run: |
           set +e
           mkdir -p asio && cd asio
-          for url in https://www.steinberg.net/asiosdk https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip; do
-            curl -sSL -o asio.zip "$url" && unzip -q -o asio.zip && break
+          for url in \
+            https://www.steinberg.net/asiosdk \
+            https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip \
+            https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip; do
+            code=$(curl -sSL -A "Mozilla/5.0" -o asio.zip -w '%{http_code}' "$url")
+            echo "$url -> HTTP $code, $(stat -c %s asio.zip 2>/dev/null) octets"
+            if unzip -q -o asio.zip 2>/dev/null; then echo "zip extrait"; break; fi
           done
-          dir=$(dirname "$(dirname "$(find "$PWD" -name iasiodrv.h | head -1)")")
-          if [ -f "$dir/common/iasiodrv.h" ]; then echo "ASIO_SDK=$dir" >> "$GITHUB_ENV"; echo "SDK ASIO : $dir"; else echo "::warning::SDK ASIO introuvable : application sans ASIO (Windows Audio seulement)"; fi
+          h=$(find "$PWD" -name iasiodrv.h | head -1)
+          if [ -n "$h" ]; then dir=$(dirname "$(dirname "$h")"); echo "ASIO_SDK=$dir" >> "$GITHUB_ENV"; echo "SDK ASIO : $dir";
+          else echo "::warning::SDK ASIO introuvable : application sans ASIO (Windows Audio seulement)"; fi
 
       - name: Configuration
         shell: bash
-        run: cmake -S native -B build -G "Visual Studio 17 2022" -A x64 -DSIKOS_ASIO_SDK="${ASIO_SDK:-}"
+        # sans -G : CMake prend le Visual Studio installé (2026 sur les machines de GitHub)
+        run: cmake -S native -B build -A x64 -DSIKOS_ASIO_SDK="${ASIO_SDK:-}"
 
       - name: Compilation
         run: cmake --build build --config Release --parallel
@@ -47,7 +54,7 @@ jobs:
           printf 'SiK.os natif - banc d essai audio (etape 1)\r\n\r\n1. Clic droit sur le zip, Extraire tout.\r\n2. Double-clic sur SiKos.exe (si Windows prévient : Informations complementaires, puis Executer quand meme).\r\n3. Suis les consignes affichees dans la fenetre.\r\n' > out/SiKos-natif/LISEZ-MOI.txt
           cd out && 7z a -tzip ../SiKos-natif.zip SiKos-natif > /dev/null
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: SiKos-natif
           path: SiKos-natif.zip
